@@ -78,5 +78,40 @@
     return { stops, cost, errors, chunks: chunks.length, systems };
   }
 
-  root.RouteLogic = { plan, placeInfo, hop };
+  // Lieu écrit dans un contrat (« ARC-L3 Station Modern Express », « Baijini Point au-dessus d'ArcCorp »,
+  // « Station Seraphim ») ramené au nom connu du site ; sinon le texte nettoyé.
+  function resolvePlace(text, places = []) {
+    let t = String(text || "").replace(/\s+(au[- ]dessus|above|orbiting|en orbite)\b.*$/i, "").replace(/[.,;:]+$/, "").trim();
+    const toks = x => norm(x).split(" ").filter(w => w && w !== "station").sort().join(" ");
+    const k = toks(t);
+    const hit = places.find(([p]) => toks(p) === k);
+    if (hit) return hit[0];
+    // Une lettre mal lue (« Baijin! Point ») : lieu connu à une lettre près (deux pour un nom long), s'il est le seul.
+    const ed = (a, b) => { if (Math.abs(a.length - b.length) > 2) return 99; let p = Array.from({ length: b.length + 1 }, (_, j) => j);
+      for (let i = 1; i <= a.length; i++) { const c = [i]; for (let j = 1; j <= b.length; j++) c[j] = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); p = c; } return p[b.length]; };
+    if (k.length >= 5) { const near = places.filter(([p]) => ed(toks(p), k) <= (k.length >= 12 ? 2 : 1)); if (near.length === 1) return near[0][0]; }
+    const code = norm(t).match(/^(hur|cru|arc|mic) ?l ?(\d)/);
+    if (code) { const h = places.find(([p]) => norm(p).startsWith(code[1] + " l" + code[2] + " ")); if (h) return h[0]; }
+    return t;
+  }
+  // Objectifs d'un contrat de transport lus sur une capture (français ou anglais) :
+  //   « Livrer 0/5 SCU de Déchets à Baijini Point au-dessus d'ArcCorp. » + « Collecter Déchets depuis ARC-L3 Station … »
+  // Quantité = reste à livrer. Une marchandise collectée à plusieurs endroits garde le premier, les autres en note.
+  function parseContract(text, places = []) {
+    const t = String(text || "").replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, " ");
+    const pick = new Map(), out = [];
+    for (const m of t.matchAll(/(?:Collecter|Collect)\s+(.+?)\s+(?:depuis|from)\s+(.+?)(?:\.|(?=\s*(?:Livrer|Deliver|Collecter|Collect)\b)|$)/gi)) {
+      const item = m[1].trim(), k = norm(item);
+      if (!pick.has(k)) pick.set(k, []);
+      pick.get(k).push(resolvePlace(m[2], places));
+    }
+    for (const m of t.matchAll(/(?:Livrer|Deliver)\s+(\d+)\s*\/\s*(\d+)\s*SCU\s+(?:de|d'|of)\s*(.+?)\s+(?:à|a|to)\s+(.+?)(?:\.|(?=\s*(?:Livrer|Deliver|Collecter|Collect)\b)|$)/gi)) {
+      const done = +m[1], total = +m[2], item = m[3].trim(), from = pick.get(norm(item)) || [];
+      if (!(total > done)) continue;
+      out.push({ from: from[0] || "", also: from.slice(1), to: resolvePlace(m[4], places), item, scu: total - done });
+    }
+    return out;
+  }
+
+  root.RouteLogic = { plan, placeInfo, hop, resolvePlace, parseContract };
 })(typeof globalThis !== "undefined" ? globalThis : window);

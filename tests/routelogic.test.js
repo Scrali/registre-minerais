@@ -45,3 +45,26 @@ test("Mission incomplète signalée, sans bloquer les autres", () => {
   const r = plan([{ id: 1, from: "Lorville", to: "", scu: 5 }, { id: 2, from: "Area18", to: "Lorville", scu: 5 }], { places: P });
   assert.equal(r.errors.length, 1); assert.equal(r.stops.length, 2);
 });
+
+test("Capture d'un contrat : objectifs lus en mission (reste à livrer, lieux ramenés aux noms connus)", () => {
+  const { parseContract, resolvePlace } = globalThis.RouteLogic;
+  const L = [...P, ["ARC-L3 Modern Express Station", "Stanton · Lagrange"], ["Seraphim Station", "Stanton · Crusader"]];
+  assert.equal(resolvePlace("ARC-L3 Station Modern Express.", L), "ARC-L3 Modern Express Station");
+  assert.equal(resolvePlace("Baijini Point au-dessus d'ArcCorp", L), "Baijini Point");
+  assert.equal(resolvePlace("Station Seraphim", L), "Seraphim Station");
+  assert.equal(resolvePlace("Baijin! Point", L), "Baijini Point", "une lettre mal lue");
+  assert.equal(resolvePlace("Camp perdu", L), "Camp perdu", "lieu inconnu gardé tel quel");
+  const txt = `OBJECTIFS PRINCIPAUX
+    ◇ Livrer 0/5 SCU de Déchets à Baijini Point au-dessus
+    d'ArcCorp.
+    ◇ Collecter Déchets depuis ARC-L3 Station Modern
+    Express.
+    ◇ Livrer 2/6 SCU de Ferraille à Baijini Point au-dessus d'ArcCorp.
+    ◇ Collecter Ferraille depuis ARC-L3 Station Modern Express.`;
+  assert.deepEqual(parseContract(txt, L), [
+    { from: "ARC-L3 Modern Express Station", also: [], to: "Baijini Point", item: "Déchets", scu: 5 },
+    { from: "ARC-L3 Modern Express Station", also: [], to: "Baijini Point", item: "Ferraille", scu: 4 }]);
+  assert.deepEqual(parseContract("Deliver 0/3 SCU of Waste to Area18 above ArcCorp. Collect Waste from Lorville.", L),
+    [{ from: "Lorville", also: [], to: "Area18", item: "Waste", scu: 3 }]);
+  assert.deepEqual(parseContract("Livrer 6/6 SCU de Fer à Lorville.", L), [], "déjà livré : rien à faire");
+});

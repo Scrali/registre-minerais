@@ -3575,3 +3575,41 @@ $("#rtGo").addEventListener("click", () => {
       <ol class="rtstops">${r.stops.map(s => `<li><b>${esc(s.place)}</b> <span class="muted">${esc([s.system, s.body !== s.place.toLowerCase() ? s.body : ""].filter(Boolean).join(" · "))}${s.hop >= 10 ? " · changement de système" : s.hop === 3 ? " · autre planète" : ""}</span>
         <ul>${s.actions.map(act).join("")}</ul><span class="muted" style="font-size:12px">Soute après l'arrêt : ${fmt(s.load)}${capTxt} SCU</span></li>`).join("")}</ol>` : "");
 });
+
+// Lecture d'une capture de contrat : texte clair de la moitié droite de l'écran (détail du contrat), puis objectifs.
+async function readContractShot(file) {
+  const bmp = await createImageBitmap(file);
+  try {
+    const w = await ocrWorker();
+    await w.setParameters({ tessedit_pageseg_mode: "3", tessedit_char_whitelist: "" });
+    const r = { x: Math.round(bmp.width * 0.33), y: Math.round(bmp.height * 0.12), w: Math.round(bmp.width * 0.67), h: Math.round(bmp.height * 0.73) };
+    const { data } = await w.recognize(ocrCanvas(bmp, r, Math.max(0.7, Math.min(2, 3000 / bmp.width))));
+    return RouteLogic.parseContract(data.text, GAME_PLACES);
+  } finally { bmp.close && bmp.close(); }
+}
+async function rtReadFiles(files) {
+  const imgs = [...files].filter(f => /^image\//.test(f.type)); if (!imgs.length) return;
+  let added = 0, empty = 0;
+  for (const [i, f] of imgs.entries()) {
+    $("#rtMsg").textContent = `Lecture de la capture ${i + 1} / ${imgs.length}…`;
+    let ms = [];
+    try { ms = await readContractShot(f); } catch (err) { console.warn(err); }
+    if (!ms.length) { empty++; continue; }
+    for (const m of ms) {
+      const same = rt.missions.find(x => norm(x.from) === norm(m.from) && norm(x.to) === norm(m.to) && norm(x.item) === norm(m.item) && num(x.scu) === m.scu);
+      if (same) continue;
+      const blank = rt.missions.find(x => !x.from && !x.to && !x.scu);
+      const row = { id: blank ? blank.id : ++rtSeq, from: m.from, to: m.to, item: m.item + (m.also.length ? ` (aussi à collecter : ${m.also.join(", ")})` : ""), scu: String(m.scu) };
+      if (blank) Object.assign(blank, row); else rt.missions.push(row);
+      added++;
+    }
+  }
+  rtSave(); renderRoute();
+  $("#rtMsg").textContent = `${added} mission${added > 1 ? "s ajoutées" : " ajoutée"}${empty ? ` · ${empty} capture${empty > 1 ? "s" : ""} sans objectif lisible (ouvre le détail du contrat avant la capture)` : ""}. Vérifie les lieux et les SCU, puis calcule l'itinéraire.`;
+}
+$("#rtShots").addEventListener("click", () => $("#rtFiles").click());
+$("#rtFiles").addEventListener("change", e => { rtReadFiles(e.target.files); e.target.value = ""; });
+document.addEventListener("paste", e => {
+  if ($("#routeView").hidden) return;
+  const files = [...(e.clipboardData && e.clipboardData.files || [])]; if (files.length) { e.preventDefault(); rtReadFiles(files); }
+});

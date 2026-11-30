@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
-<link rel="stylesheet" href="style.css?v=75">
+<link rel="stylesheet" href="style.css?v=76">
 </head>
 <body>
 
@@ -441,7 +441,13 @@
           <button type="button" class="primary" id="rtGo">Calculer l'itinéraire</button>
           <button type="button" class="linkbtn" id="rtClear">Tout effacer</button>
         </div>
-        <p class="muted" style="font-size:13px">Lecture d'une capture de l'écran des contrats : en préparation. Les missions restent enregistrées dans ce navigateur.</p>
+        <div class="row" style="flex-wrap:wrap;gap:8px;align-items:center">
+          <button type="button" id="rtShots">Lire des captures de contrats</button>
+          <input type="file" id="rtFiles" accept="image/*" multiple hidden>
+          <span class="muted" style="font-size:13px">ou colle une capture avec Ctrl+V dans cet onglet. Ouvre le détail du contrat (onglet « Accepté ») : le site lit les « Objectifs principaux ».</span>
+        </div>
+        <div id="rtMsg" class="muted" style="font-size:13px"></div>
+        <p class="muted" style="font-size:13px">Les missions restent enregistrées dans ce navigateur.</p>
         <div id="rtOut"></div>
       </div>
     </section>
@@ -731,11 +737,11 @@
 </dialog>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
-<script src="config.js?v=75"></script>
-<script src="scanlogic.js?v=75"></script>
-<script src="blueprintlogic.js?v=75"></script>
-<script src="ocrlogic.js?v=75"></script>
-<script src="routelogic.js?v=75"></script>
-<script src="app.js?v=75"></script>
+<script src="config.js?v=76"></script>
+<script src="scanlogic.js?v=76"></script>
+<script src="blueprintlogic.js?v=76"></script>
+<script src="ocrlogic.js?v=76"></script>
+<script src="routelogic.js?v=76"></script>
+<script src="app.js?v=76"></script>
 </body>
 </html>
