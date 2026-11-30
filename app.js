@@ -3583,14 +3583,29 @@ async function readContractShot(file) {
   try {
     const w = await ocrWorker();
     await w.setParameters({ tessedit_pageseg_mode: "3", tessedit_char_whitelist: "" });
-    const r = { x: Math.round(bmp.width * 0.33), y: Math.round(bmp.height * 0.12), w: Math.round(bmp.width * 0.67), h: Math.round(bmp.height * 0.73) };
-    const { data } = await w.recognize(ocrCanvas(bmp, r, Math.max(0.7, Math.min(2, 3000 / bmp.width))));
-    const detail = RouteLogic.parseContract(data.text, GAME_PLACES);
-    if (detail.length) return detail;
-    // Pas d'objectifs : capture de la liste des contrats (écran entier ou liste recadrée), lue en entier.
-    const all = { x: 0, y: 0, w: bmp.width, h: bmp.height };
-    const { data: d2 } = await w.recognize(ocrCanvas(bmp, all, Math.max(0.7, Math.min(2, 3000 / Math.max(bmp.width, bmp.height)))));
-    return RouteLogic.parseContractList(d2.text, GAME_PLACES);
+    // Texte agrandi à une taille fixe quelle que soit la résolution (la liste a un petit texte en 2K).
+    const read = async (r, k = 3000) => (await w.recognize(ocrCanvas(bmp, r, Math.max(0.7, Math.min(3, k / Math.max(bmp.width, bmp.height)))))).data.text;
+    // Liste : seuls les trajets dont le départ et l'arrivée sont des lieux connus (un texte flou ne crée pas de mission).
+    const known = n => GAME_PLACES.some(([p]) => p === n);
+    const listOf = t => RouteLogic.parseContractList(t, GAME_PLACES).filter(m => known(m.from) && known(m.to));
+    const W = bmp.width, H = bmp.height;
+    // Liste recadrée (image haute et étroite) : lue en entière.
+    if (W / H < 1.2) return listOf(await read({ x: 0, y: 0, w: W, h: H }));
+    // Écran entier : la liste des contrats (colonne de gauche) ET le détail ouvert (à droite), lus séparément.
+    // La liste vient d'abord ; le détail complète ensuite la mission correspondante avec les vrais SCU.
+    // Liste : plusieurs lectures (taille réelle ou réduite, texte isolé ou image brute) ; on garde celle qui trouve le
+    // plus de trajets entre lieux connus. Le petit texte penché de la liste se lit mal d'une seule façon.
+    const lr = { x: Math.round(W * 0.04), y: Math.round(H * 0.12), w: Math.round(W * 0.3), h: Math.round(H * 0.75) };
+    let list = [];
+    for (const [sc, bin] of [[1, true], [1, false], [Math.min(1, 2000 / Math.max(W, H)), true], [Math.min(1.5, 3000 / Math.max(W, H)), false]]) {
+      let c;
+      if (bin) c = ocrCanvas(bmp, lr, sc);
+      else { c = document.createElement("canvas"); c.width = Math.round(lr.w * sc); c.height = Math.round(lr.h * sc); c.getContext("2d").drawImage(bmp, lr.x, lr.y, lr.w, lr.h, 0, 0, c.width, c.height); }
+      const got = listOf((await w.recognize(c)).data.text);
+      if (got.length > list.length) list = got;
+    }
+    const detail = RouteLogic.parseContract(await read({ x: Math.round(W * 0.33), y: Math.round(H * 0.12), w: Math.round(W * 0.67), h: Math.round(H * 0.73) }), GAME_PLACES);
+    return [...list, ...detail];
   } finally { bmp.close && bmp.close(); }
 }
 async function rtReadFiles(files) {
