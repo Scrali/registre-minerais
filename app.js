@@ -3283,7 +3283,8 @@ $("#bpSyncGo").addEventListener("click", async () => {
 // ---------- onglet Base de données (administrateurs) ----------
 function showTab(tab) {
   document.querySelectorAll("#appTabs button").forEach(b => b.setAttribute("aria-selected", String(b.dataset.tab === tab)));
-  for (const v of ["mine", "req", "global", "stats", "bp", "img", "db"]) $("#" + v + "View").hidden = tab !== v;
+  for (const v of ["mine", "req", "global", "stats", "bp", "route", "img", "db"]) $("#" + v + "View").hidden = tab !== v;
+  if (tab === "route") renderRoute();
   if (tab === "bp") { if (!bp.loaded) loadBlueprints(); renderBlueprints(); }
   if (tab === "img") renderImages();
   if (tab === "db") { renderDb(); if (!hist.loaded) loadHistory(true); }
@@ -3541,3 +3542,36 @@ $("#rstGo").addEventListener("click", async () => {
 // Version du site (celle des fichiers chargés), affichée à la suite du titre.
 (() => { const s = document.querySelector('script[src^="app.js"]'), v = s && s.src.split("v=")[1];
   if (v) document.querySelectorAll(".appver").forEach(e => { e.textContent = "version " + v; }); })();
+
+// ---------- Transports : itinéraire des missions (gardé dans ce navigateur) ----------
+const rt = (() => { try { return JSON.parse(localStorage.getItem("registre.route") || "null") || { cap: "", start: "", missions: [] }; } catch (_) { return { cap: "", start: "", missions: [] }; } })();
+const rtSave = () => { try { localStorage.setItem("registre.route", JSON.stringify(rt)); } catch (_) {} };
+let rtSeq = rt.missions.reduce((m, x) => Math.max(m, x.id || 0), 0);
+function renderRoute() {
+  $("#rtCap").value = rt.cap; $("#rtStart").value = rt.start;
+  if (!rt.missions.length) rt.missions.push({ id: ++rtSeq, from: "", to: "", item: "", scu: "" });
+  $("#rtBody").innerHTML = rt.missions.map((m, i) => `<tr data-i="${i}"><td class="num">${m.id}</td>
+    <td><input type="text" list="placeList" data-k="from" value="${esc(m.from)}" placeholder="Lieu de chargement" aria-label="Chargement de la mission ${m.id}"></td>
+    <td><input type="text" list="placeList" data-k="to" value="${esc(m.to)}" placeholder="Lieu de livraison" aria-label="Livraison de la mission ${m.id}"></td>
+    <td><input type="text" list="resList" data-k="item" value="${esc(m.item)}" placeholder="facultatif" aria-label="Marchandise de la mission ${m.id}"></td>
+    <td class="num"><input type="number" min="0" step="1" class="qin" data-k="scu" value="${esc(m.scu)}" aria-label="SCU de la mission ${m.id}"></td>
+    <td><button type="button" class="linkbtn" data-rtdel="${i}">Retirer</button></td></tr>`).join("");
+}
+$("#rtBody").addEventListener("input", e => { const k = e.target.dataset.k, tr = e.target.closest("tr"); if (!k || !tr) return; rt.missions[+tr.dataset.i][k] = e.target.value; rtSave(); });
+$("#rtBody").addEventListener("click", e => { const b = e.target.closest("[data-rtdel]"); if (!b) return; rt.missions.splice(+b.dataset.rtdel, 1); rtSave(); renderRoute(); });
+$("#rtCap").addEventListener("input", e => { rt.cap = e.target.value; rtSave(); });
+$("#rtStart").addEventListener("input", e => { rt.start = e.target.value; rtSave(); });
+$("#rtAdd").addEventListener("click", () => { rt.missions.push({ id: ++rtSeq, from: "", to: "", item: "", scu: "" }); rtSave(); renderRoute(); });
+$("#rtClear").addEventListener("click", () => { rt.missions = []; rtSeq = 0; rtSave(); renderRoute(); $("#rtOut").innerHTML = ""; });
+$("#rtGo").addEventListener("click", () => {
+  const ms = rt.missions.filter(m => m.from || m.to || m.scu);
+  const r = RouteLogic.plan(ms, { capacity: num(rt.cap), start: rt.start.trim(), places: GAME_PLACES });
+  const part = a => a.parts > 1 ? ` <span class="muted">(voyage ${a.part}/${a.parts})</span>` : "";
+  const act = a => `<li>${a.type === "load" ? "Charger" : "Livrer"} <b>${fmt(a.scu)} SCU</b>${a.item ? " de " + esc(a.item) : ""} — mission ${a.mission}${part(a)}</li>`;
+  const capTxt = num(rt.cap) > 0 ? ` / ${fmt(num(rt.cap))}` : "";
+  $("#rtOut").innerHTML = (r.errors.length ? `<p class="err">${r.errors.map(x => esc((x.id ? "Mission " + x.id + " : " : "") + x.error)).join("<br>")}</p>` : "")
+    + (r.stops.length ? `<p><b>${r.stops.length} arrêt${r.stops.length > 1 ? "s" : ""}</b> ${(() => { const sy = new Set(r.stops.filter(s => s.system).map(s => s.system)).size, off = new Set(r.stops.filter(s => !s.system).map(s => s.place.toLowerCase())).size;
+        return (sy ? ` · ${sy} système${sy > 1 ? "s" : ""}` : "") + (off ? ` · ${off} lieu${off > 1 ? "x" : ""} inconnu${off > 1 ? "s" : ""} du site (regroupement impossible)` : ""); })()}</p>
+      <ol class="rtstops">${r.stops.map(s => `<li><b>${esc(s.place)}</b> <span class="muted">${esc([s.system, s.body !== s.place.toLowerCase() ? s.body : ""].filter(Boolean).join(" · "))}${s.hop >= 10 ? " · changement de système" : s.hop === 3 ? " · autre planète" : ""}</span>
+        <ul>${s.actions.map(act).join("")}</ul><span class="muted" style="font-size:12px">Soute après l'arrêt : ${fmt(s.load)}${capTxt} SCU</span></li>`).join("")}</ol>` : "");
+});

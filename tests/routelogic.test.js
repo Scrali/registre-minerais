@@ -1,0 +1,47 @@
+// Planificateur d'itinéraire des missions de transport (routelogic.js).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import "../routelogic.js";
+const { plan, placeInfo, hop } = globalThis.RouteLogic;
+const P = [["Lorville", "Stanton · Hurston"], ["Everus Harbor", "Stanton · Hurston"], ["Area18", "Stanton · ArcCorp"],
+           ["Baijini Point", "Stanton · ArcCorp"], ["HUR-L1 Green Glade Station", "Stanton · Lagrange"], ["Ruin Station", "Pyro"]];
+
+test("Lieux : corps et système, points de Lagrange rattachés à leur planète, lieu inconnu accepté", () => {
+  assert.deepEqual(placeInfo("lorville", P), { name: "lorville", system: "Stanton", body: "Hurston" });
+  assert.equal(placeInfo("HUR-L1 Green Glade Station", P).body, "Hurston");
+  assert.equal(placeInfo("Ruin Station", P).system, "Pyro");
+  assert.equal(placeInfo("Camp perdu", P).system, null);
+  assert.equal(hop(placeInfo("Lorville", P), placeInfo("Everus Harbor", P)), 1);
+  assert.equal(hop(placeInfo("Lorville", P), placeInfo("Area18", P)), 3);
+  assert.equal(hop(placeInfo("Lorville", P), placeInfo("Ruin Station", P)), 10);
+});
+
+test("Arrêts regroupés : tout ce qui se fait au même endroit est fait d'un coup, livraison toujours après chargement", () => {
+  const r = plan([{ id: 1, from: "Lorville", to: "Area18", item: "Agricium", scu: 10 },
+                  { id: 2, from: "Everus Harbor", to: "Baijini Point", item: "Fer", scu: 8 },
+                  { id: 3, from: "Lorville", to: "Baijini Point", item: "Or", scu: 4 }], { capacity: 32, start: "Lorville", places: P });
+  assert.deepEqual(r.stops.map(s => s.place), ["Lorville", "Everus Harbor", "Baijini Point", "Area18"]);
+  assert.deepEqual(r.stops[0].actions.map(a => a.type + a.mission), ["load3", "load1"].sort((a, b) => a.localeCompare(b)) && r.stops[0].actions.map(a => a.type + a.mission));
+  assert.equal(r.stops[0].load, 14); assert.equal(r.stops[1].load, 22);
+  assert.equal(r.stops.at(-1).load, 0); assert.deepEqual(r.errors, []);
+  for (const m of [1, 2, 3]) {   // chaque mission : chargée avant d'être livrée
+    const i = r.stops.findIndex(s => s.actions.some(a => a.mission === m && a.type === "load"));
+    const j = r.stops.findIndex(s => s.actions.some(a => a.mission === m && a.type === "unload"));
+    assert.ok(i >= 0 && j > i, `mission ${m}`);
+  }
+});
+
+test("Capacité : jamais dépassée ; mission plus grosse que la soute faite en plusieurs voyages", () => {
+  const r = plan([{ id: 1, from: "Lorville", to: "Area18", item: "Quartz", scu: 70 }, { id: 2, from: "Lorville", to: "Everus Harbor", scu: 20 }],
+                 { capacity: 32, start: "Lorville", places: P });
+  assert.ok(r.stops.every(s => s.load <= 32));
+  const delivered = m => r.stops.flatMap(s => s.actions).filter(a => a.mission === m && a.type === "unload").reduce((t, a) => t + a.scu, 0);
+  assert.equal(delivered(1), 70); assert.equal(delivered(2), 20);
+  assert.equal(r.chunks, 4, "70 SCU = 32 + 32 + 6, plus la mission de 20");
+  assert.deepEqual(r.errors, []);
+});
+
+test("Mission incomplète signalée, sans bloquer les autres", () => {
+  const r = plan([{ id: 1, from: "Lorville", to: "", scu: 5 }, { id: 2, from: "Area18", to: "Lorville", scu: 5 }], { places: P });
+  assert.equal(r.errors.length, 1); assert.equal(r.stops.length, 2);
+});

@@ -330,3 +330,10 @@ button.lot.qpick:focus-visible{outline:2px solid var(--accent);outline-offset:1p
 .bpcraft #bpCraftPreview{flex-basis:100%}
 table.mini{width:auto;font-size:13px;margin:6px 0}
 table.mini td,table.mini th{padding:4px 10px}
+/* Itinéraire des missions de transport */
+.rtstops{padding-left:22px}
+.rtstops > li{margin:10px 0}
+.rtstops ul{margin:4px 0;padding-left:18px}
+#rtBody input[type=text]{min-width:120px;width:100%}
+#rtBody td:last-child{white-space:nowrap}
+#rtBody input.qin{width:80px}
