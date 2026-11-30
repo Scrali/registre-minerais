@@ -68,3 +68,19 @@ test("Capture d'un contrat : objectifs lus en mission (reste à livrer, lieux ra
     [{ from: "Lorville", also: [], to: "Area18", item: "Waste", scu: 3 }]);
   assert.deepEqual(parseContract("Livrer 6/6 SCU de Fer à Lorville.", L), [], "déjà livré : rien à faire");
 });
+
+test("Liste des contrats acceptés : départ, arrivées multiples, taille ; SCU inconnus planifiés sans contrôle de soute", () => {
+  const { parseContractList } = globalThis.RouteLogic;
+  const L = [...P, ["ARC-L1 Wide Forest Station", "Stanton · Lagrange"], ["ARC-L2 Lively Pathway Station", "Stanton · Lagrange"],
+             ["ARC-L3 Modern Express Station", "Stanton · Lagrange"], ["Seraphim Station", "Stanton · Crusader"]];
+  const txt = `- TRANSPORT -\n** INTRASTELLAIRE\n\nARC-L2 STATION LIVELY PATHWAY ->\nBA(JINI POINT - RECRUE -\nTRANSPORT MOYEN DIRECT\n\nENTREPRENCOIRS IN2ePENDANTS DE COVALEX\n\nARC-L1 STATION WIDE FOREST ->\nBAIJINI POINT - RECRUE -\nTRANSPORT TRèS PETIT DIRECT\n\nENTREPRENEURS INDEFPENDANTS DE COVALEX\n\nARC-L2 STATION LIVELY PATHWAY ->\nBAIJINI POINT, STATION SERAPHIM -\nRECRUE - TRANSPORT PETIT\n\nENTREPRENEURS INDéPENGANTS DC COVALEX\n\n»\n\nARC-L3 STATION MODERN EXPRESS -\n> BAIJINI POINT - RECRUE -\nTRANSPORT PETIT DIRECT\n\nENTREPRENEURS INSéPENDANTS DE COVALEX\n\nIh 23m\n\n45k`;
+  const r = parseContractList(txt, L);
+  assert.deepEqual(r.map(m => [m.from, m.to, m.size]), [
+    ["ARC-L2 Lively Pathway Station", "Baijini Point", "moyen"], ["ARC-L1 Wide Forest Station", "Baijini Point", "très petit"],
+    ["ARC-L2 Lively Pathway Station", "Baijini Point", "petit"], ["ARC-L2 Lively Pathway Station", "Seraphim Station", "petit"],
+    ["ARC-L3 Modern Express Station", "Baijini Point", "petit"]]);
+  const p = plan(r.map((m, i) => ({ id: i + 1, ...m })), { capacity: 4, places: L });
+  assert.deepEqual(p.errors, []);
+  assert.ok(p.stops.flatMap(s => s.actions).every(a => a.unknown && a.scu === 0));
+  assert.equal(p.stops.filter(s => s.actions.some(a => a.type === "unload")).length, 2, "Baijini Point puis Seraphim");
+});

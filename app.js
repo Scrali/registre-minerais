@@ -3567,9 +3567,10 @@ $("#rtGo").addEventListener("click", () => {
   const ms = rt.missions.filter(m => m.from || m.to || m.scu);
   const r = RouteLogic.plan(ms, { capacity: num(rt.cap), start: rt.start.trim(), places: GAME_PLACES });
   const part = a => a.parts > 1 ? ` <span class="muted">(voyage ${a.part}/${a.parts})</span>` : "";
-  const act = a => `<li>${a.type === "load" ? "Charger" : "Livrer"} <b>${fmt(a.scu)} SCU</b>${a.item ? " de " + esc(a.item) : ""} — mission ${a.mission}${part(a)}</li>`;
+  const act = a => `<li>${a.type === "load" ? "Charger" : "Livrer"} <b>${a.unknown ? "SCU ?" : fmt(a.scu) + " SCU"}</b>${a.item ? " de " + esc(a.item) : ""} — mission ${a.mission}${part(a)}</li>`;
   const capTxt = num(rt.cap) > 0 ? ` / ${fmt(num(rt.cap))}` : "";
-  $("#rtOut").innerHTML = (r.errors.length ? `<p class="err">${r.errors.map(x => esc((x.id ? "Mission " + x.id + " : " : "") + x.error)).join("<br>")}</p>` : "")
+  const unk = r.stops.some(s => s.actions.some(a => a.unknown));
+  $("#rtOut").innerHTML = (unk ? `<p class="muted">Des missions n'ont pas de SCU (lues sur la liste des contrats) : la soute n'est pas vérifiée pour elles. Lis aussi le détail du contrat, ou tape les SCU.</p>` : "") + (r.errors.length ? `<p class="err">${r.errors.map(x => esc((x.id ? "Mission " + x.id + " : " : "") + x.error)).join("<br>")}</p>` : "")
     + (r.stops.length ? `<p><b>${r.stops.length} arrêt${r.stops.length > 1 ? "s" : ""}</b> ${(() => { const sy = new Set(r.stops.filter(s => s.system).map(s => s.system)).size, off = new Set(r.stops.filter(s => !s.system).map(s => s.place.toLowerCase())).size;
         return (sy ? ` · ${sy} système${sy > 1 ? "s" : ""}` : "") + (off ? ` · ${off} lieu${off > 1 ? "x" : ""} inconnu${off > 1 ? "s" : ""} du site (regroupement impossible)` : ""); })()}</p>
       <ol class="rtstops">${r.stops.map(s => `<li><b>${esc(s.place)}</b> <span class="muted">${esc([s.system, s.body !== s.place.toLowerCase() ? s.body : ""].filter(Boolean).join(" · "))}${s.hop >= 10 ? " · changement de système" : s.hop === 3 ? " · autre planète" : ""}</span>
@@ -3584,7 +3585,12 @@ async function readContractShot(file) {
     await w.setParameters({ tessedit_pageseg_mode: "3", tessedit_char_whitelist: "" });
     const r = { x: Math.round(bmp.width * 0.33), y: Math.round(bmp.height * 0.12), w: Math.round(bmp.width * 0.67), h: Math.round(bmp.height * 0.73) };
     const { data } = await w.recognize(ocrCanvas(bmp, r, Math.max(0.7, Math.min(2, 3000 / bmp.width))));
-    return RouteLogic.parseContract(data.text, GAME_PLACES);
+    const detail = RouteLogic.parseContract(data.text, GAME_PLACES);
+    if (detail.length) return detail;
+    // Pas d'objectifs : capture de la liste des contrats (écran entier ou liste recadrée), lue en entier.
+    const all = { x: 0, y: 0, w: bmp.width, h: bmp.height };
+    const { data: d2 } = await w.recognize(ocrCanvas(bmp, all, Math.max(0.7, Math.min(2, 3000 / Math.max(bmp.width, bmp.height)))));
+    return RouteLogic.parseContractList(d2.text, GAME_PLACES);
   } finally { bmp.close && bmp.close(); }
 }
 async function rtReadFiles(files) {
@@ -3596,11 +3602,14 @@ async function rtReadFiles(files) {
     try { ms = await readContractShot(f); } catch (err) { console.warn(err); }
     if (!ms.length) { empty++; continue; }
     for (const m of ms) {
-      const same = rt.missions.find(x => norm(x.from) === norm(m.from) && norm(x.to) === norm(m.to) && norm(x.item) === norm(m.item) && num(x.scu) === m.scu);
-      if (same) continue;
-      const blank = rt.missions.find(x => !x.from && !x.to && !x.scu);
-      const row = { id: blank ? blank.id : ++rtSeq, from: m.from, to: m.to, item: m.item + (m.also.length ? ` (aussi à collecter : ${m.also.join(", ")})` : ""), scu: String(m.scu) };
-      if (blank) Object.assign(blank, row); else rt.missions.push(row);
+      const known = m.scu != null, sameWay = x => norm(x.from) === norm(m.from) && norm(x.to) === norm(m.to);
+      const item = known ? m.item + (m.also && m.also.length ? ` (aussi à collecter : ${m.also.join(", ")})` : "") : `Transport ${m.size} (SCU inconnus)`;
+      // Déjà présente ; ou même trajet lu sur la liste (SCU inconnus) puis sur le détail (SCU connus) : la ligne est complétée.
+      if (rt.missions.some(x => sameWay(x) && norm(x.item) === norm(known ? m.item : item) && (!known || num(x.scu) === m.scu))) continue;
+      const vague = known && rt.missions.find(x => sameWay(x) && !num(x.scu));
+      const target = vague || rt.missions.find(x => !x.from && !x.to && !x.scu);
+      const row = { id: target ? target.id : ++rtSeq, from: m.from, to: m.to, item, scu: known ? String(m.scu) : "" };
+      if (target) Object.assign(target, row); else rt.missions.push(row);
       added++;
     }
   }

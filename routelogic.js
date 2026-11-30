@@ -29,7 +29,9 @@
     const errors = [], chunks = [];
     for (const m of missions) {
       const scu = Number(m.scu);
-      if (!m.from || !m.to || !(scu > 0)) { errors.push({ id: m.id, error: "mission incomplète (départ, arrivée et SCU)" }); continue; }
+      if (!m.from || !m.to) { errors.push({ id: m.id, error: "mission incomplète (départ et arrivée)" }); continue; }
+      // SCU inconnus (lus sur la liste des contrats) : la mission est planifiée, sans contrôle de la soute.
+      if (!(scu > 0)) { chunks.push({ mission: m.id, item: m.item || "", scu: 0, unknown: true, from: placeInfo(m.from, places), to: placeInfo(m.to, places), part: 1, parts: 1 }); continue; }
       // Mission plus grosse que la soute : découpée en voyages de la taille de la soute au plus.
       let left = Math.round(scu * 1000) / 1000, part = 0;
       const parts = Math.ceil(left / cap) || 1;
@@ -46,13 +48,13 @@
       const actions = [];
       for (const c of onboard.filter(c => norm(c.to.name) === norm(place.name))) {
         onboard.splice(onboard.indexOf(c), 1); load = Math.round((load - c.scu) * 1000) / 1000;
-        actions.push({ type: "unload", mission: c.mission, item: c.item, scu: c.scu, part: c.part, parts: c.parts });
+        actions.push({ type: "unload", mission: c.mission, item: c.item, scu: c.scu, unknown: !!c.unknown, part: c.part, parts: c.parts });
       }
       // Chargements ici : d'abord ceux dont la livraison est la plus proche (on se libère plus vite).
       for (const c of pending.filter(c => norm(c.from.name) === norm(place.name)).sort((a, b) => hop(place, a.to) - hop(place, b.to))) {
         if (load + c.scu > cap + 1e-9) continue;
         pending.splice(pending.indexOf(c), 1); onboard.push(c); load = Math.round((load + c.scu) * 1000) / 1000;
-        actions.push({ type: "load", mission: c.mission, item: c.item, scu: c.scu, part: c.part, parts: c.parts });
+        actions.push({ type: "load", mission: c.mission, item: c.item, scu: c.scu, unknown: !!c.unknown, part: c.part, parts: c.parts });
       }
       if (actions.length) { stops.push({ place: place.name, system: place.system, body: place.body, hop: extraCost, actions, load }); cost += extraCost; }
       pos = place;
@@ -66,7 +68,10 @@
       if (!cand.size) { errors.push({ error: "impossible de continuer : soute pleine sans livraison possible" }); break; }
       // Le plus proche ; à égalité, celui où il y a le plus à faire.
       const work = p => onboard.filter(c => norm(c.to.name) === norm(p.name)).length + pending.filter(c => norm(c.from.name) === norm(p.name)).length;
-      const next = [...cand.values()].sort((a, b) => (pos ? hop(pos, a) - hop(pos, b) : 0) || work(b) - work(a) || a.name.localeCompare(b.name))[0];
+      // Le plus proche ; à égalité, d'abord les chargements (on ramasse tout le voisinage avant d'aller livrer), puis
+      // le lieu où il y a le plus à faire.
+      const pickHere = p => pending.some(c => norm(c.from.name) === norm(p.name) && load + c.scu <= cap + 1e-9) ? 0 : 1;
+      const next = [...cand.values()].sort((a, b) => (pos ? hop(pos, a) - hop(pos, b) : 0) || pickHere(a) - pickHere(b) || work(b) - work(a) || a.name.localeCompare(b.name))[0];
       if (!doStop(next, pos ? hop(pos, next) : 0)) break;
     }
     // Voyages d'une mission découpée numérotés dans l'ordre où ils sont réellement faits.
@@ -113,5 +118,21 @@
     return out;
   }
 
-  root.RouteLogic = { plan, placeInfo, hop, resolvePlace, parseContract };
+  // Liste des contrats acceptés (colonne de gauche) : « ARC-L2 STATION LIVELY PATHWAY -> BAIJINI POINT, STATION
+  // SERAPHIM - [BP] RECRUE - TRANSPORT PETIT … ». Pas de SCU dans la liste : missions à taille inconnue (scu null).
+  function parseContractList(text, places = []) {
+    const t = String(text || "").replace(/→/g, "->").replace(/-\s*>/g, " -> ").replace(/\s+/g, " ")
+      .replace(/ENTREPRENE\S*\s+IN\S*\s+D\S*\s+COVALE\S*/gi, " | ").replace(/TRANSPORT\s*-\s*INTRASTELLAIRE/gi, " | ");
+    const out = [];
+    for (const m of t.matchAll(/([A-Z0-9][^|>]*?)\s*->\s*([^|]+?)\s+-\s+(?:\[?BP\]?\s*)?(?:RECRUE\s*-\s*)?TRANSPORT\s+(TR[EÈÉ]S\s+PETIT|PETIT|MOYEN|GRAND|TR[EÈÉ]S\s+GRAND)/gi)) {
+      const list = x => x.split(",").map(v => v.replace(/^[^A-Z0-9]+/i, "").trim()).filter(v => v.length >= 3).map(v => resolvePlace(v, places));
+      const size = m[3].toLowerCase().replace(/\s+/g, " ").replace(/^tr[eèé]s/, "très");
+      // Départ : ce qui suit le dernier bout de texte d'une autre ligne (titre de catégorie, fin du contrat précédent).
+      const fromTxt = m[1].split(/\bINTRASTELLAIRE\b|\bCOVALE\S*|\bDIRECT\b|\bEXP\b|\bFXP\b|\|/i).pop();
+      for (const from of list(fromTxt)) for (const to of list(m[2])) out.push({ from, to, size, scu: null });
+    }
+    return out;
+  }
+
+  root.RouteLogic = { plan, placeInfo, hop, resolvePlace, parseContract, parseContractList };
 })(typeof globalThis !== "undefined" ? globalThis : window);
