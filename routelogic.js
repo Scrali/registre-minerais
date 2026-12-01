@@ -181,8 +181,8 @@
   // hold : contenu de la soute du fond vers la porte (loadPlan), chaque lot avec box = taille max de ses caisses ;
   // grids : [[largeur, hauteur, longueur, caisse max acceptée], …], dans l'ordre de remplissage.
   // Chaque caisse va à la première place libre (du fond z = longueur-1 vers la porte z = 0, de bas en haut, de gauche à
-  // droite) d'une grille qui accepte sa taille, couchée dans un sens ou dans l'autre. Les caisses d'un même lot sont
-  // posées à la suite : elles restent groupées. Une caisse ne chevauche jamais deux grilles.
+  // droite) d'une grille qui accepte sa taille, couchée dans un sens ou dans l'autre. Chaque mission a sa zone : ses
+  // caisses restent ensemble et ne se mélangent jamais à celles d'une autre mission. Une caisse ne chevauche jamais deux grilles.
   // Renvoie { boxes: [{ grid, x, y, z, w, h, l, size, mission, to, item }], placed (SCU), overflow (SCU), unknown (lots) }.
   function packHold(hold, grids) {
     const occ = grids.map(([w, h, l]) => new Uint8Array(w * h * l));
@@ -194,30 +194,43 @@
       if (y > 0) for (let i = 0; i < bw; i++) for (let k = 0; k < bl; k++) if (!occ[gi][((z - k) * h + (y - 1)) * w + x + i]) return false;
       return true;
     };
-    const boxes = []; let placed = 0, overflow = 0, unknown = 0;
+    const boxes = []; let placed = 0, overflow = 0, unknown = 0, mixed = 0;
+    // Les caisses d'une mission ne se mélangent jamais à celles d'une autre : chaque mission commence devant toutes les
+    // tranches déjà utilisées de la grille (front[gi] = première tranche libre en partant du fond).
+    const front = grids.map(([, , l]) => l - 1);
     for (const c of hold) {
       if (c.unknown) { unknown++; continue; }
+      const mine = new Map();   // grille -> tranche où cette mission a commencé
       const max = Math.min(32, Number(c.box) > 0 ? Number(c.box) : 32);
       // Une caisse trop grosse pour toutes les grilles est découpée à la taille que les grilles acceptent.
       const fit = Math.max(1, ...grids.map(g => Math.min(max, g[3] || 32)).filter(v => v > 0));
       for (const size of boxesFor(c.scu, Math.min(max, fit))) {
         const [bw0, bh, bl0] = BOX[size];
-        let done = false;
-        for (let gi = 0; gi < grids.length && !done; gi++) {
-          const [w, h, l, gmax] = grids[gi];
-          if (size > (gmax || 32)) continue;
-          for (let z = l - 1; z >= 0 && !done; z--) for (let y = 0; y < h && !done; y++) for (let x = 0; x < w && !done; x++)
-            for (const [bw, bl] of bw0 === bl0 ? [[bw0, bl0]] : [[bw0, bl0], [bl0, bw0]]) {
-              if (!free(gi, x, y, z, bw, bh, bl)) continue;
-              for (let i = 0; i < bw; i++) for (let j = 0; j < bh; j++) for (let k = 0; k < bl; k++) occ[gi][((z - k) * h + (y + j)) * w + x + i] = 1;
-              boxes.push({ grid: gi, x, y, z: z - bl + 1, w: bw, h: bh, l: bl, size, mission: c.mission, to: c.to, item: c.item || "" });
-              placed += size; done = true; break;
-            }
-        }
-        if (!done) overflow += size;
+        // Zone de la mission : dans une grille qu'elle occupe déjà, ses propres tranches ; sinon devant tout le reste.
+        // Dernier recours (soute presque pleine) : n'importe quelle place libre, signalé comme mélange.
+        const tryPlace = strict => {
+          for (let gi = 0; gi < grids.length; gi++) {
+            const [w, h, l, gmax] = grids[gi];
+            if (size > (gmax || 32)) continue;
+            const zTop = strict ? (mine.has(gi) ? mine.get(gi) : front[gi]) : l - 1;
+            for (let z = zTop; z >= 0; z--) for (let y = 0; y < h; y++) for (let x = 0; x < w; x++)
+              for (const [bw, bl] of bw0 === bl0 ? [[bw0, bl0]] : [[bw0, bl0], [bl0, bw0]]) {
+                if (!free(gi, x, y, z, bw, bh, bl)) continue;
+                for (let i = 0; i < bw; i++) for (let j = 0; j < bh; j++) for (let k = 0; k < bl; k++) occ[gi][((z - k) * h + (y + j)) * w + x + i] = 1;
+                boxes.push({ grid: gi, x, y, z: z - bl + 1, w: bw, h: bh, l: bl, size, mission: c.mission, to: c.to, item: c.item || "" });
+                if (!mine.has(gi)) mine.set(gi, z);
+                front[gi] = Math.min(front[gi], z - bl);   // la mission suivante commence devant cette caisse
+                return true;
+              }
+          }
+          return false;
+        };
+        if (tryPlace(true)) placed += size;
+        else if (tryPlace(false)) { placed += size; mixed += size; }
+        else overflow += size;
       }
     }
-    return { boxes, placed, overflow, unknown };
+    return { boxes, placed, overflow, unknown, mixed };
   }
 
   root.RouteLogic = { boxesFor, packHold, loadPlan, plan, placeInfo, hop, resolvePlace, parseContract, parseContractList };

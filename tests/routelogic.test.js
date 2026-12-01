@@ -174,3 +174,15 @@ test("Caisses : découpe en tailles du jeu, caisses entières et groupées, tail
   // Taille max lue dans le détail du contrat.
   assert.equal(parseContract("Les conteneurs ne dépasseront pas 4 SCU. Livrer 0/15 SCU de Corindon à Lorville. Collecter Corindon depuis Area18.", [])[0].box, 4);
 });
+
+test("Caisses : deux missions (même destination) jamais mélangées, chacune dans sa zone", () => {
+  const { packHold } = globalThis.RouteLogic;
+  // Mission 2 au fond : 8 + 2 SCU laissent de la place derrière ; la mission 1 ne vient pas la boucher.
+  const r = packHold([{ mission: 2, to: "B", scu: 10, box: 8 }, { mission: 1, to: "B", scu: 4, box: 4 }], [[4, 2, 4, 8]]);
+  const m2 = r.boxes.filter(b => b.mission === 2), m1 = r.boxes.filter(b => b.mission === 1);
+  assert.equal(r.mixed, 0);
+  assert.ok(Math.max(...m1.map(b => b.z + b.l - 1)) < Math.min(...m2.map(b => b.z)), "mission 1 entièrement devant la mission 2");
+  // Soute presque pleine : une place libre derrière est utilisée en dernier recours, et c'est signalé.
+  const full = packHold([{ mission: 2, to: "B", scu: 10, box: 8 }, { mission: 1, to: "B", scu: 18, box: 2 }], [[4, 2, 4, 8]]);
+  assert.equal(full.overflow, 0); assert.ok(full.mixed > 0);
+});

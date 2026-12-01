@@ -3690,7 +3690,7 @@ function drawHold3D() {
   // Chaque caisse est découpée en cases pour le tri des faces ; seuls ses bords extérieurs sont tracés.
   const vox = [], owner = new Map();
   d.boxes.forEach((b, id) => { for (let i = 0; i < (b.w || 1); i++) for (let j = 0; j < (b.h || 1); j++) for (let k = 0; k < (b.l || 1); k++) {
-    const v = { grid: b.grid, x: b.x + i, y: b.y + j, z: b.z + k, to: b.to, id }; vox.push(v); owner.set(`${v.grid},${v.x},${v.y},${v.z}`, id); } });
+    const v = { grid: b.grid, x: b.x + i, y: b.y + j, z: b.z + k, to: b.to, mission: b.mission, id }; vox.push(v); owner.set(`${v.grid},${v.x},${v.y},${v.z}`, id); } });
   const occ = owner;
   const FACES = [[[1, 0, 0], [[1, 0, 0], [1, 1, 0], [1, 1, 1], [1, 0, 1]], .78], [[-1, 0, 0], [[0, 0, 0], [0, 0, 1], [0, 1, 1], [0, 1, 0]], .78],
                  [[0, 1, 0], [[0, 1, 0], [0, 1, 1], [1, 1, 1], [1, 1, 0]], 1], [[0, -1, 0], [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]], .5],
@@ -3707,7 +3707,7 @@ function drawHold3D() {
       const edges = pts.map((p0, n) => { const p1 = pts[(n + 1) % 4], mx = (p0[0] + p1[0]) / 2 - .5, my = (p0[1] + p1[1]) / 2 - .5, mz = (p0[2] + p1[2]) / 2 - .5;
         const dx = nx ? 0 : Math.round(mx * 2), dy = ny ? 0 : Math.round(my * 2), dz = nz ? 0 : Math.round(mz * 2);   // voisin dans le plan de la face
         return owner.get(`${b.grid},${b.x + dx},${b.y + dy},${b.z + dz}`) !== b.id; });
-      polys.push({ q, edges, depth: q.reduce((a, p) => a + p[2], 0) / 4, hue: rtHue(b.to), shade });
+      polys.push({ q, edges, depth: q.reduce((a, p) => a + p[2], 0) / 4, hue: rtMHue(b.mission), shade });
     }
   }
   polys.sort((a, b) => b.depth - a.depth);
@@ -3744,14 +3744,20 @@ function renderHold3D() {
   }
   const hold = lp[hold3d.stop].hold, pk = RouteLogic.packHold(hold, objs.map(q => [q.w, q.h, q.l, q.max]));
   hold3d.data = { grids: objs, boxes: pk.boxes };
-  const crates = to => { const by = {}; for (const b of pk.boxes) if (b.to === to) by[b.size] = (by[b.size] || 0) + 1; return Object.keys(by).map(Number).sort((a, b) => b - a).map(k => `${by[k]}×${k}`).join(" + "); };
-  const dests = [...new Map(hold.map(c => [c.to, c])).values()].map(c => ({ to: c.to, crates: crates(c.to), unk: hold.some(x => x.to === c.to && x.unknown), scu: hold.filter(x => x.to === c.to && !x.unknown).reduce((a, x) => a + num(x.scu), 0) }));
+  // Légende par mission : ses caisses ne se mélangent jamais à celles d'une autre mission.
+  const missions = [...new Map(hold.map(c => [c.mission, c])).values()].map(c => {
+    const mine = pk.boxes.filter(b => b.mission === c.mission), by = {};
+    for (const b of mine) by[b.size] = (by[b.size] || 0) + 1;
+    return { m: c.mission, to: c.to, item: c.item, unk: hold.some(x => x.mission === c.mission && x.unknown),
+      scu: hold.filter(x => x.mission === c.mission && !x.unknown).reduce((t, x) => t + num(x.scu), 0),
+      crates: Object.keys(by).map(Number).sort((p, q) => q - p).map(k => `${by[k]}×${k}`).join(" + ") };
+  });
   box.innerHTML = `<div class="rt3d-h"><b>Soute en 3D</b> <select id="rtHoldStop" aria-label="Arrêt affiché">${withCargo.map(({ s, i }) => `<option value="${i}"${i === hold3d.stop ? " selected" : ""}>Après l'arrêt ${i + 1} : ${esc(s.place)}</option>`).join("")}</select>
       <span class="rt3d-views">${[["3D", -0.7, 0.55], ["Dessus", 0, 1.5], ["Face", 0, 0.08], ["Côté", -1.5708, 0.08]].map(([n, y, p]) => `<button type="button" class="linkbtn" data-view="${y},${p}">${n}</button>`).join(" ")}</span></div>
     <canvas id="rtHoldCv" class="rt3d-cv" aria-label="Vue 3D de la soute : une couleur par lieu de livraison"></canvas>
-    <div class="rt3d-leg">${dests.map(x => `<span><i style="background:hsl(${rtHue(x.to)} 62% 50%)"></i>${esc(x.to)} · ${x.scu ? fmt(x.scu) + " SCU" : ""}${x.crates ? ` <span class="muted">(caisses ${x.crates})</span>` : ""}${x.unk ? (x.scu ? " + " : "") + "SCU ?" : ""}</span>`).join("")}</div>
-    <p class="muted" style="font-size:12px">${esc(rt.ship || "Vaisseau")} : ${gr.grids.length} grille${gr.grids.length > 1 ? "s" : ""}${!gr.exact ? " (forme approchée : vaisseau ajouté à la main)" : gr.pos ? ", placées comme dans le vaisseau (avant en haut de la vue de dessus)" : " (emplacement réel inconnu : grilles posées côte à côte)"}. Chaque bloc est une caisse entière (1 à 32 SCU, taille max du contrat, ou « auto ») ; les caisses d'une même livraison restent groupées et ne sont posées que dans une soute qui accepte leur taille. Chaque soute se remplit de l'avant vers l'arrière (bord bleu). Glisse pour tourner, molette pour zoomer.
-      ${pk.overflow ? `<b class="err">${pk.overflow} SCU ne tiennent pas dans les grilles.</b>` : ""}${pk.unknown ? ` ${pk.unknown} lot${pk.unknown > 1 ? "s" : ""} sans SCU non dessiné${pk.unknown > 1 ? "s" : ""}.` : ""}
+    <div class="rt3d-leg">${missions.map(x => `<span><i style="background:hsl(${rtMHue(x.m)} 62% 50%)"></i><b>M${x.m}</b> ${esc(x.item || "marchandise")} → ${esc(x.to)} · ${x.scu ? fmt(x.scu) + " SCU" : ""}${x.crates ? ` <span class="muted">(caisses ${x.crates})</span>` : ""}${x.unk ? (x.scu ? " + " : "") + "SCU ?" : ""}</span>`).join("")}</div>
+    <p class="muted" style="font-size:12px">${esc(rt.ship || "Vaisseau")} : ${gr.grids.length} grille${gr.grids.length > 1 ? "s" : ""}${!gr.exact ? " (forme approchée : vaisseau ajouté à la main)" : gr.pos ? ", placées comme dans le vaisseau (avant en haut de la vue de dessus)" : " (emplacement réel inconnu : grilles posées côte à côte)"}. Chaque bloc est une caisse entière (1 à 32 SCU, taille max du contrat, ou « auto ») ; chaque mission a sa couleur et sa zone : ses caisses restent ensemble, sans jamais se mélanger à celles d'une autre mission, et ne vont que dans une soute qui accepte leur taille. Chaque soute se remplit de l'avant vers l'arrière (bord bleu). Glisse pour tourner, molette pour zoomer.
+      ${pk.overflow ? `<b class="err">${pk.overflow} SCU ne tiennent pas dans les grilles.</b>` : ""}${pk.mixed ? ` <b class="err">Soute presque pleine : ${pk.mixed} SCU ont dû être posés dans la zone d'une autre mission.</b>` : ""}${pk.unknown ? ` ${pk.unknown} lot${pk.unknown > 1 ? "s" : ""} sans SCU non dessiné${pk.unknown > 1 ? "s" : ""}.` : ""}
 </p>`;
   drawHold3D();
 }
@@ -3774,12 +3780,14 @@ $("#rtOut").addEventListener("click", e => { const b = e.target.closest("[data-v
 })();
 // Couleur stable par lieu de livraison (pour repérer les caisses dans le schéma de la soute).
 const rtHue = name => { let h = 0; for (const ch of String(name)) h = (h * 31 + ch.charCodeAt(0)) % 360; return h; };
+// Couleur par mission (angle d'or : deux missions voisines ont des couleurs bien différentes).
+const rtMHue = m => Math.round((Number(m) * 137.508 + 20) % 360);
 // Schéma de la soute après un arrêt : du fond (à gauche) vers la porte (à droite), une case par lot, largeur ∝ SCU.
 function rtHoldBar(hold, cap) {
   const known = hold.reduce((a, c) => a + (c.unknown ? 0 : c.scu), 0);
   const total = cap > 0 ? Math.max(cap, known) : known || 1;
-  const cell = c => `<div class="rthold-c" style="flex:${c.unknown ? Math.max(1, total * 0.06) : c.scu};background:hsl(${rtHue(c.to)} 60% 50% / .28);border-color:hsl(${rtHue(c.to)} 60% 45%)" title="Mission ${c.mission} : ${esc(c.item || "marchandise")} → ${esc(c.to)}${c.unknown ? " (SCU inconnus)" : ` · ${fmt(c.scu)} SCU`}">
-      <b>→ ${esc(c.to || "?")}</b><span>${c.unknown ? "SCU ?" : fmt(c.scu) + " SCU"}${c.item ? " · " + esc(c.item) : ""}</span></div>`;
+  const cell = c => `<div class="rthold-c" style="flex:${c.unknown ? Math.max(1, total * 0.06) : c.scu};background:hsl(${rtMHue(c.mission)} 60% 50% / .28);border-color:hsl(${rtMHue(c.mission)} 60% 45%)" title="Mission ${c.mission} : ${esc(c.item || "marchandise")} → ${esc(c.to)}${c.unknown ? " (SCU inconnus)" : ` · ${fmt(c.scu)} SCU`}">
+      <b>M${c.mission} → ${esc(c.to || "?")}</b><span>${c.unknown ? "SCU ?" : fmt(c.scu) + " SCU"}${c.item ? " · " + esc(c.item) : ""}</span></div>`;
   const free = cap > 0 ? cap - known : 0;
   return `<div class="rthold"><span class="rthold-end">Fond</span><div class="rthold-in">${hold.map(cell).join("")}${free > 0 ? `<div class="rthold-c rthold-free" style="flex:${free}"><span>libre ${fmt(free)} SCU</span></div>` : ""}</div><span class="rthold-end">Porte</span></div>`;
 }
