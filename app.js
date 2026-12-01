@@ -3614,8 +3614,31 @@ $("#rstGo").addEventListener("click", async () => {
 const rt = (() => { try { return JSON.parse(localStorage.getItem("registre.route") || "null") || { cap: "", start: "", missions: [] }; } catch (_) { return { cap: "", start: "", missions: [] }; } })();
 const rtSave = () => { try { localStorage.setItem("registre.route", JSON.stringify(rt)); } catch (_) {} };
 let rtSeq = rt.missions.reduce((m, x) => Math.max(m, x.id || 0), 0);
+// Vaisseaux de transport courants et capacité de leur grille de soute (SCU). Valeurs indicatives (jeu 4.x) : elles
+// changent avec les mises à jour ; la capacité reste modifiable à la main.
+const RT_SHIPS = [["Avenger Titan", 8], ["Nomad", 24], ["Cutlass Black", 46], ["C1 Spirit", 64], ["Hull A", 64], ["Freelancer", 66],
+  ["Corsair", 72], ["Constellation Andromeda", 96], ["Mercury Star Runner", 114], ["Freelancer MAX", 120], ["Zeus Mk II CL", 128],
+  ["Constellation Taurus", 174], ["RAFT", 192], ["Starlancer MAX", 224], ["M2 Hercules", 522], ["Caterpillar", 576],
+  ["C2 Hercules", 696], ["Hull C", 4608]];
+$("#rtShip").insertAdjacentHTML("beforeend", RT_SHIPS.map(([n, c]) => `<option value="${esc(n)}">${esc(n)} · ${c} SCU</option>`).join(""));
+$("#rtShip").addEventListener("change", e => {
+  rt.ship = e.target.value; const sh = RT_SHIPS.find(x => x[0] === rt.ship);
+  if (sh) { rt.cap = String(sh[1]); $("#rtCap").value = rt.cap; }
+  rtSave();
+});
+// Couleur stable par lieu de livraison (pour repérer les caisses dans le schéma de la soute).
+const rtHue = name => { let h = 0; for (const ch of String(name)) h = (h * 31 + ch.charCodeAt(0)) % 360; return h; };
+// Schéma de la soute après un arrêt : du fond (à gauche) vers la porte (à droite), une case par lot, largeur ∝ SCU.
+function rtHoldBar(hold, cap) {
+  const known = hold.reduce((a, c) => a + (c.unknown ? 0 : c.scu), 0);
+  const total = cap > 0 ? Math.max(cap, known) : known || 1;
+  const cell = c => `<div class="rthold-c" style="flex:${c.unknown ? Math.max(1, total * 0.06) : c.scu};background:hsl(${rtHue(c.to)} 60% 50% / .28);border-color:hsl(${rtHue(c.to)} 60% 45%)" title="Mission ${c.mission} : ${esc(c.item || "marchandise")} → ${esc(c.to)}${c.unknown ? " (SCU inconnus)" : ` · ${fmt(c.scu)} SCU`}">
+      <b>→ ${esc(c.to || "?")}</b><span>${c.unknown ? "SCU ?" : fmt(c.scu) + " SCU"}${c.item ? " · " + esc(c.item) : ""}</span></div>`;
+  const free = cap > 0 ? cap - known : 0;
+  return `<div class="rthold"><span class="rthold-end">Fond</span><div class="rthold-in">${hold.map(cell).join("")}${free > 0 ? `<div class="rthold-c rthold-free" style="flex:${free}"><span>libre ${fmt(free)} SCU</span></div>` : ""}</div><span class="rthold-end">Porte</span></div>`;
+}
 function renderRoute() {
-  $("#rtCap").value = rt.cap; $("#rtStart").value = rt.start;
+  $("#rtCap").value = rt.cap; $("#rtStart").value = rt.start; $("#rtShip").value = rt.ship || "";
   if (!rt.missions.length) rt.missions.push({ id: ++rtSeq, from: "", to: "", item: "", scu: "" });
   $("#rtBody").innerHTML = rt.missions.map((m, i) => `<tr data-i="${i}"><td class="num">${m.id}</td>
     <td><input type="text" list="placeList" data-k="from" value="${esc(m.from)}" placeholder="Lieu de chargement" aria-label="Chargement de la mission ${m.id}"></td>
@@ -3626,7 +3649,7 @@ function renderRoute() {
 }
 $("#rtBody").addEventListener("input", e => { const k = e.target.dataset.k, tr = e.target.closest("tr"); if (!k || !tr) return; rt.missions[+tr.dataset.i][k] = e.target.value; rtSave(); });
 $("#rtBody").addEventListener("click", e => { const b = e.target.closest("[data-rtdel]"); if (!b) return; rt.missions.splice(+b.dataset.rtdel, 1); rtSave(); renderRoute(); });
-$("#rtCap").addEventListener("input", e => { rt.cap = e.target.value; rtSave(); });
+$("#rtCap").addEventListener("input", e => { rt.cap = e.target.value; const sh = RT_SHIPS.find(x => x[0] === rt.ship); if (!sh || String(sh[1]) !== rt.cap) { rt.ship = ""; $("#rtShip").value = ""; } rtSave(); });
 $("#rtStart").addEventListener("input", e => { rt.start = e.target.value; rtSave(); });
 $("#rtAdd").addEventListener("click", () => { rt.missions.push({ id: ++rtSeq, from: "", to: "", item: "", scu: "" }); rtSave(); renderRoute(); });
 $("#rtClear").addEventListener("click", () => { rt.missions = []; rt.sigs = []; rtLive.keys.clear(); rtLive.readSig = null; rtSeq = 0; rtSave(); renderRoute(); $("#rtOut").innerHTML = ""; });
@@ -3636,12 +3659,17 @@ $("#rtGo").addEventListener("click", () => {
   const part = a => a.parts > 1 ? ` <span class="muted">(voyage ${a.part}/${a.parts})</span>` : "";
   const act = a => `<li>${a.type === "load" ? "Charger" : "Livrer"} <b>${a.unknown ? "SCU ?" : fmt(a.scu) + " SCU"}</b>${a.item ? " de " + esc(a.item) : ""} — mission ${a.mission}${part(a)}</li>`;
   const capTxt = num(rt.cap) > 0 ? ` / ${fmt(num(rt.cap))}` : "";
+  const lp = RouteLogic.loadPlan(r.stops);
+  // Ordre de chargement à cet arrêt (s'il y a plusieurs lots) et caisses déjà à bord à déplacer.
+  const rtLoadTxt = p => (p.order.length > 1 ? `<div class="rtorder">Ordre de chargement : ${p.order.map((c, k) => `<b>${k + 1}.</b> ${c.unknown ? "SCU ?" : fmt(c.scu) + " SCU"}${c.item ? " " + esc(c.item) : ""} → ${esc(c.to)}${k === 0 ? " <span class=\"muted\">(au fond)</span>" : k === p.order.length - 1 ? " <span class=\"muted\">(près de la porte)</span>" : ""}`).join(" · ")}</div>` : "")
+    + (p.moves.length ? `<div class="rtorder warn">Avant de charger, avance vers la porte ce qui est déjà à bord pour ${[...new Set(p.moves.map(c => esc(c.to)))].join(", ")} : ces caisses sont livrées avant les nouvelles.</div>` : "");
   const unk = r.stops.some(s => s.actions.some(a => a.unknown));
   $("#rtOut").innerHTML = (unk ? `<p class="muted">Des missions n'ont pas de SCU (lues sur la liste des contrats) : la soute n'est pas vérifiée pour elles. Lis aussi le détail du contrat, ou tape les SCU.</p>` : "") + (r.errors.length ? `<p class="err">${r.errors.map(x => esc((x.id ? "Mission " + x.id + " : " : "") + x.error)).join("<br>")}</p>` : "")
     + (r.stops.length ? `<p><b>${r.stops.length} arrêt${r.stops.length > 1 ? "s" : ""}</b> ${(() => { const sy = new Set(r.stops.filter(s => s.system).map(s => s.system)).size, off = new Set(r.stops.filter(s => !s.system).map(s => s.place.toLowerCase())).size;
         return (sy ? ` · ${sy} système${sy > 1 ? "s" : ""}` : "") + (off ? ` · ${off} lieu${off > 1 ? "x" : ""} inconnu${off > 1 ? "s" : ""} du site (regroupement impossible)` : ""); })()}</p>
-      <ol class="rtstops">${r.stops.map(s => `<li><b>${esc(s.place)}</b> <span class="muted">${esc([s.system, s.body !== s.place.toLowerCase() ? s.body : ""].filter(Boolean).join(" · "))}${s.hop >= 10 ? " · changement de système" : s.hop === 3 ? " · autre planète" : ""}</span>
-        <ul>${s.actions.map(act).join("")}</ul><span class="muted" style="font-size:12px">Soute après l'arrêt : ${fmt(s.load)}${capTxt} SCU</span></li>`).join("")}</ol>` : "");
+      <ol class="rtstops">${r.stops.map((s, si) => `<li><b>${esc(s.place)}</b> <span class="muted">${esc([s.system, s.body !== s.place.toLowerCase() ? s.body : ""].filter(Boolean).join(" · "))}${s.hop >= 10 ? " · changement de système" : s.hop === 3 ? " · autre planète" : ""}</span>
+        <ul>${s.actions.map(act).join("")}</ul>${rtLoadTxt(lp[si])}<span class="muted" style="font-size:12px">Soute après l'arrêt : ${fmt(s.load)}${capTxt} SCU${rt.ship ? " · " + esc(rt.ship) : ""}</span>${lp[si].hold.length ? rtHoldBar(lp[si].hold, num(rt.cap)) : ""}</li>`).join("")}</ol>
+      <p class="muted" style="font-size:12px">Schéma de la soute : du fond (à gauche) vers la porte (à droite), une couleur par lieu de livraison. Ce qui est livré en dernier va au fond, ce qui est livré au prochain arrêt reste près de la porte. La forme exacte de la grille dépend du vaisseau : garde cet ordre de profondeur.</p>` : "");
 });
 
 // Lecture d'une capture de contrat : texte clair de la moitié droite de l'écran (détail du contrat), puis objectifs.

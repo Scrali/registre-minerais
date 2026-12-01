@@ -132,3 +132,25 @@ Pathway.`;
 ◇ Collecter Aluminium depuis ARC-L2 Station Lively Pathway.`;
   assert.deepEqual(parseContract(b, L).map(m => [m.to, m.item, m.scu]), [["Port Tressler", "Aluminium", 55], ["Baijini Point", "Aluminium", 45]]);
 });
+
+test("Plan de chargement : livré en dernier au fond, prochain arrêt près de la porte ; caisses à déplacer signalées", () => {
+  const { loadPlan } = globalThis.RouteLogic;
+  const L = [["A", "S · X"], ["B", "S · Y"], ["C", "S · Z"]];
+  const r = plan([{ id: 1, from: "A", to: "B", scu: 4 }, { id: 2, from: "A", to: "C", scu: 6 }], { capacity: 20, start: "A", places: L });
+  const lp = loadPlan(r.stops);
+  assert.deepEqual(r.stops.map(s => s.place), ["A", "B", "C"]);
+  assert.deepEqual(lp[0].order.map(c => [c.mission, c.to]), [[2, "C"], [1, "B"]], "C (dernier) chargé d'abord, au fond");
+  assert.deepEqual(lp[0].hold.map(c => c.mission), [2, 1]);
+  assert.deepEqual(lp[1].hold.map(c => c.mission), [2]);
+  assert.deepEqual(lp[0].moves, []);
+  // À bord une caisse pour B ; à B on charge pour C, en A une caisse pour D… : ce qui est déjà à bord et livré plus tôt
+  // que la nouvelle caisse doit être déplacé pour la laisser passer au fond.
+  const stops = [
+    { place: "A", actions: [{ type: "load", mission: 1, part: 1, scu: 2 }] },
+    { place: "B", actions: [{ type: "load", mission: 2, part: 1, scu: 3 }] },
+    { place: "C", actions: [{ type: "unload", mission: 1, part: 1, scu: 2 }] },
+    { place: "D", actions: [{ type: "unload", mission: 2, part: 1, scu: 3 }] }];
+  const m = loadPlan(stops);
+  assert.deepEqual(m[1].moves.map(c => c.mission), [1]);
+  assert.deepEqual(m[1].hold.map(c => c.mission), [2, 1]);
+});

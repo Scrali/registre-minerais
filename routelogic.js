@@ -141,5 +141,29 @@
     return out;
   }
 
-  root.RouteLogic = { plan, placeInfo, hop, resolvePlace, parseContract, parseContractList };
+  // Plan de chargement de la soute, arrêt par arrêt : ce qui est livré le plus tard va au fond, ce qui est livré au
+  // prochain arrêt reste près de la porte. Pour chaque arrêt :
+  //   order : caisses à charger ici, dans l'ordre (d'abord celles livrées en dernier) ;
+  //   hold  : contenu de la soute après l'arrêt, du fond vers la porte ;
+  //   moves : caisses déjà à bord à déplacer (livrées plus tôt que ce qu'on charge ici et qui devrait passer derrière),
+  //           pour garder l'accès sans tout ressortir.
+  function loadPlan(stops) {
+    const key = a => a.mission + "/" + a.part;
+    const unloadAt = new Map();
+    stops.forEach((s, i) => s.actions.forEach(a => { if (a.type === "unload") unloadAt.set(key(a), i); }));
+    const onboard = [];
+    return stops.map((s, i) => {
+      for (const a of s.actions) if (a.type === "unload") { const j = onboard.findIndex(c => key(c) === key(a)); if (j >= 0) onboard.splice(j, 1); }
+      const here = s.actions.filter(a => a.type === "load").map(a => ({ mission: a.mission, part: a.part, item: a.item, scu: a.scu,
+        unknown: a.unknown, at: unloadAt.has(key(a)) ? unloadAt.get(key(a)) : Infinity, to: unloadAt.has(key(a)) ? stops[unloadAt.get(key(a))].place : "" }));
+      const order = here.slice().sort((a, b) => b.at - a.at || a.mission - b.mission);
+      const latest = order.length ? order[0].at : -1;
+      const moves = onboard.filter(c => c.at < latest);
+      onboard.push(...order);
+      const hold = onboard.slice().sort((a, b) => b.at - a.at || a.mission - b.mission);
+      return { order, hold, moves };
+    });
+  }
+
+  root.RouteLogic = { loadPlan, plan, placeInfo, hop, resolvePlace, parseContract, parseContractList };
 })(typeof globalThis !== "undefined" ? globalThis : window);

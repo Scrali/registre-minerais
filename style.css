@@ -337,3 +337,13 @@ table.mini td,table.mini th{padding:4px 10px}
 #rtBody input[type=text]{min-width:120px;width:100%}
 #rtBody td:last-child{white-space:nowrap}
 #rtBody input.qin{width:80px}
+
+/* Plan de chargement de la soute (onglet Transports) */
+.rthold { display: flex; align-items: stretch; gap: 6px; margin: 6px 0 10px; font-size: 12px; }
+.rthold-end { writing-mode: vertical-rl; transform: rotate(180deg); color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
+.rthold-in { flex: 1; display: flex; min-height: 52px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.rthold-c { min-width: 0; display: flex; flex-direction: column; justify-content: center; padding: 4px 6px; border-right: 2px solid; overflow: hidden; }
+.rthold-c b, .rthold-c span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rthold-free { border-right: 0; color: var(--muted); background: repeating-linear-gradient(45deg, transparent 0 6px, rgba(128,128,128,.08) 6px 12px); }
+.rtorder { font-size: 13px; margin: 4px 0; }
+.rtorder.warn { color: var(--warn); }
