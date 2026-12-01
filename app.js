@@ -3614,18 +3614,148 @@ $("#rstGo").addEventListener("click", async () => {
 const rt = (() => { try { return JSON.parse(localStorage.getItem("registre.route") || "null") || { cap: "", start: "", missions: [] }; } catch (_) { return { cap: "", start: "", missions: [] }; } })();
 const rtSave = () => { try { localStorage.setItem("registre.route", JSON.stringify(rt)); } catch (_) {} };
 let rtSeq = rt.missions.reduce((m, x) => Math.max(m, x.id || 0), 0);
-// Vaisseaux de transport courants et capacité de leur grille de soute (SCU). Valeurs indicatives (jeu 4.x) : elles
-// changent avec les mises à jour ; la capacité reste modifiable à la main.
-const RT_SHIPS = [["Avenger Titan", 8], ["Nomad", 24], ["Cutlass Black", 46], ["C1 Spirit", 64], ["Hull A", 64], ["Freelancer", 66],
-  ["Corsair", 72], ["Constellation Andromeda", 96], ["Mercury Star Runner", 114], ["Freelancer MAX", 120], ["Zeus Mk II CL", 128],
-  ["Constellation Taurus", 174], ["RAFT", 192], ["Starlancer MAX", 224], ["M2 Hercules", 522], ["Caterpillar", 576],
-  ["C2 Hercules", 696], ["Hull C", 4608]];
-$("#rtShip").insertAdjacentHTML("beforeend", RT_SHIPS.map(([n, c]) => `<option value="${esc(n)}">${esc(n)} · ${c} SCU</option>`).join(""));
+// Vaisseaux et grilles de soute : fichier shipgrids.js (API Star Citizen Wiki). Repli si le fichier manque.
+const RT_SHIPS = (window.SHIP_GRIDS || []).filter(x => x.cap >= 2).map(x => [x.n, x.cap, x.g]);
+// Liste complète : vaisseaux du site, puis ceux enregistrés par le joueur (gardés dans ce navigateur).
+const rtShips = () => [...RT_SHIPS, ...(Array.isArray(rt.myShips) ? rt.myShips : [])];
+function renderShipList() {
+  const mine = Array.isArray(rt.myShips) ? rt.myShips : [];
+  // Nom d'une ancienne liste (vaisseau renommé depuis) : remis à « Autre », la capacité tapée est gardée.
+  if (rt.ship && !rtShips().some(x => x[0] === rt.ship)) rt.ship = "";
+  $("#rtShip").innerHTML = `<option value="">Autre (capacité à taper)</option>`
+    + [["Petits (moins de 50 SCU)", 0, 50], ["Moyens (50 à 199 SCU)", 50, 200], ["Gros (200 à 999 SCU)", 200, 1000], ["Très gros (1000 SCU et plus)", 1000, 1e9]]
+        .map(([lab, a, b]) => { const l = RT_SHIPS.filter(x => x[1] >= a && x[1] < b); return l.length ? `<optgroup label="${lab}">${l.map(([n, c]) => `<option value="${esc(n)}">${esc(n)} · ${c} SCU</option>`).join("")}</optgroup>` : ""; }).join("")
+    + (mine.length ? `<optgroup label="Mes vaisseaux">${mine.map(([n, c]) => `<option value="${esc(n)}">${esc(n)} · ${c} SCU</option>`).join("")}</optgroup>` : "");
+  $("#rtShip").value = rt.ship || "";
+  $("#rtShipAdd").hidden = !!rt.ship;
+  $("#rtShipDel").hidden = !mine.some(x => x[0] === rt.ship);
+}
 $("#rtShip").addEventListener("change", e => {
-  rt.ship = e.target.value; const sh = RT_SHIPS.find(x => x[0] === rt.ship);
+  rt.ship = e.target.value; const sh = rtShips().find(x => x[0] === rt.ship);
   if (sh) { rt.cap = String(sh[1]); $("#rtCap").value = rt.cap; }
-  rtSave();
+  rtSave(); renderShipList(); renderHold3D();
 });
+// Vaisseau absent de la liste : le joueur l'ajoute avec sa capacité.
+$("#rtShipAdd").addEventListener("click", () => {
+  const cap = Math.round(num($("#rtCap").value));
+  if (!(cap > 0)) { rtLiveMsg("Tape d'abord la capacité de la soute (SCU), puis ajoute le vaisseau.", true); $("#rtCap").focus(); return; }
+  const name = (prompt(`Nom du vaisseau (${cap} SCU) :`) || "").trim().slice(0, 40);
+  if (!name) return;
+  rt.myShips = [...(rt.myShips || []).filter(x => x[0].toLowerCase() !== name.toLowerCase()), [name, cap]];
+  rt.ship = name; rtSave(); renderShipList(); rtLiveMsg(`${name} (${cap} SCU) ajouté à tes vaisseaux.`);
+});
+$("#rtShipDel").addEventListener("click", () => {
+  rt.myShips = (rt.myShips || []).filter(x => x[0] !== rt.ship); rt.ship = ""; rtSave(); renderShipList();
+});
+// Grilles du vaisseau choisi ; vaisseau ajouté à la main : une grille approchée (4 de large, 2 de haut).
+function rtGrids() {
+  const sh = rtShips().find(x => x[0] === rt.ship);
+  if (sh && Array.isArray(sh[2]) && sh[2].length) return { grids: sh[2], exact: true };
+  const cap = Math.round(num(rt.cap));
+  return cap > 0 ? { grids: [[4, 2, Math.max(1, Math.ceil(cap / 8))]], exact: false } : { grids: [], exact: false };
+}
+// ---------- Vue 3D de la soute (canevas, projection orthographique, sans bibliothèque) ----------
+// Grilles posées côte à côte, porte vers l'avant (z = 0). Glisser pour tourner, molette ou pincement pour zoomer.
+const hold3d = { yaw: -0.7, pitch: 0.55, zoom: 1, data: null };
+function drawHold3D() {
+  const cv = $("#rtHoldCv"), d = hold3d.data; if (!cv || !d) return;
+  const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  if (cv.width !== Math.round(W * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const css = getComputedStyle(document.documentElement), ink = css.getPropertyValue("--ink").trim() || "#16212a", line = css.getPropertyValue("--line").trim() || "#d3dbdf";
+  // Disposition : grilles en rangées (le long de x), une nouvelle rangée vers l'arrière quand la rangée est assez large,
+  // pour garder une vue d'ensemble compacte même avec beaucoup de grilles (Ironclad, Hull C).
+  const area = d.grids.reduce((a, [w, , l]) => a + (w + 1.5) * (l + 1.5), 0), rowMax = Math.max(Math.max(...d.grids.map(x => x[0])), Math.sqrt(area) * 1.4);
+  const off = [], offZ = []; let ox = 0, oz = 0, rowL = 0, maxX = 0;
+  for (const [w, , l] of d.grids) {
+    if (ox > 0 && ox + w > rowMax) { oz += rowL + 2; ox = 0; rowL = 0; }
+    off.push(ox); offZ.push(oz); ox += w + 1.5; rowL = Math.max(rowL, l); maxX = Math.max(maxX, ox - 1.5);
+  }
+  const maxH = Math.max(...d.grids.map(x => x[1])), cx = maxX / 2, cy = maxH / 2, cz = (oz + rowL) / 2;
+  const cyw = Math.cos(hold3d.yaw), syw = Math.sin(hold3d.yaw), cp = Math.cos(hold3d.pitch), sp = Math.sin(hold3d.pitch);
+  const rot = (x, y, z) => { x -= cx; y -= cy; z -= cz; const x1 = x * cyw - z * syw, z1 = x * syw + z * cyw; return [x1, y * cp - z1 * sp, y * sp + z1 * cp]; };
+  // Échelle : les coins de toutes les grilles tiennent dans le canevas, centrés.
+  let x0b = Infinity, x1b = -Infinity, y0b = Infinity, y1b = -Infinity;
+  d.grids.forEach(([w, h, l], gi) => { for (const [x, y, z] of [[0, 0, 0], [w, 0, 0], [0, 0, l], [w, 0, l], [0, h, 0], [w, h, 0], [0, h, l], [w, h, l]]) {
+    const [a, b] = rot(off[gi] + x, y, offZ[gi] + z); x0b = Math.min(x0b, a); x1b = Math.max(x1b, a); y0b = Math.min(y0b, b); y1b = Math.max(y1b, b); } });
+  const k = Math.min((W - 24) / Math.max(1e-6, x1b - x0b), (H - 24) / Math.max(1e-6, y1b - y0b)) * hold3d.zoom, mx = (x0b + x1b) / 2, my = (y0b + y1b) / 2;
+  const P = (x, y, z) => { const [a, b, c] = rot(x, y, z); return [W / 2 + (a - mx) * k, H / 2 - (b - my) * k, c]; };
+  // Sol et contour de chaque grille.
+  d.grids.forEach(([w, h, l], gi) => {
+    const x0 = off[gi], z0 = offZ[gi], fl = [P(x0, 0, z0), P(x0 + w, 0, z0), P(x0 + w, 0, z0 + l), P(x0, 0, z0 + l)];
+    g.beginPath(); fl.forEach(([x, y], n) => n ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath();
+    g.fillStyle = "rgba(60,140,200,.10)"; g.fill();
+    // Porte : bord avant du sol, plus marqué.
+    g.strokeStyle = "rgba(60,140,200,.9)"; g.lineWidth = 2; g.beginPath(); g.moveTo(fl[0][0], fl[0][1]); g.lineTo(fl[1][0], fl[1][1]); g.stroke();
+    const lab = P(x0 + w / 2, 0, z0 + l / 2); g.fillStyle = ink; g.globalAlpha = .55; g.font = "600 12px system-ui"; g.textAlign = "center";
+    g.fillText(`Soute ${gi + 1}`, lab[0], lab[1]); g.globalAlpha = 1;
+  });
+  // Faces visibles des caisses, triées de la plus lointaine à la plus proche.
+  const occ = new Set(d.boxes.map(b => `${b.grid},${b.x},${b.y},${b.z}`));
+  const FACES = [[[1, 0, 0], [[1, 0, 0], [1, 1, 0], [1, 1, 1], [1, 0, 1]], .78], [[-1, 0, 0], [[0, 0, 0], [0, 0, 1], [0, 1, 1], [0, 1, 0]], .78],
+                 [[0, 1, 0], [[0, 1, 0], [0, 1, 1], [1, 1, 1], [1, 1, 0]], 1], [[0, -1, 0], [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]], .5],
+                 [[0, 0, 1], [[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]], .64], [[0, 0, -1], [[0, 0, 0], [0, 1, 0], [1, 1, 0], [1, 0, 0]], .64]];
+  const polys = [];
+  for (const b of d.boxes) {
+    const x0 = off[b.grid] + b.x, z0 = offZ[b.grid] + b.z;
+    for (const [[nx, ny, nz], pts, shade] of FACES) {
+      if (occ.has(`${b.grid},${b.x + nx},${b.y + ny},${b.z + nz}`)) continue;
+      const [, , vz] = rot(nx + cx, ny + cy, nz + cz);   // normale tournée (sens de vue)
+      if (vz > 0.001) continue;
+      const q = pts.map(([px, py, pz]) => P(x0 + px, b.y + py, z0 + pz));
+      polys.push({ q, depth: q.reduce((a, p) => a + p[2], 0) / 4, hue: rtHue(b.to), shade });
+    }
+  }
+  polys.sort((a, b) => b.depth - a.depth);
+  for (const p of polys) {
+    g.beginPath(); p.q.forEach(([x, y], n) => n ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath();
+    g.fillStyle = `hsl(${p.hue} 62% ${Math.round(28 + 30 * p.shade)}%)`; g.fill();
+    g.strokeStyle = "rgba(0,0,0,.35)"; g.lineWidth = .6; g.stroke();
+  }
+  // Arêtes des grilles par-dessus (volume disponible).
+  g.strokeStyle = "rgba(60,140,200,.55)"; g.lineWidth = 1;
+  d.grids.forEach(([w, h, l], gi) => {
+    const x0 = off[gi], z0 = offZ[gi], c = [[0, 0, 0], [w, 0, 0], [w, 0, l], [0, 0, l], [0, h, 0], [w, h, 0], [w, h, l], [0, h, l]].map(([x, y, z]) => P(x0 + x, y, z0 + z));
+    for (const [a, b] of [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]]) { g.beginPath(); g.moveTo(c[a][0], c[a][1]); g.lineTo(c[b][0], c[b][1]); g.stroke(); }
+  });
+}
+function renderHold3D() {
+  const box = $("#rtHold3d"); if (!box || !hold3d.plan) return;
+  const { stops, lp } = hold3d.plan, gr = rtGrids();
+  const withCargo = stops.map((s, i) => ({ s, i })).filter(({ i }) => lp[i].hold.length);
+  if (!withCargo.length || !gr.grids.length) { box.innerHTML = ""; return; }
+  if (!withCargo.some(x => x.i === hold3d.stop)) hold3d.stop = withCargo[0].i;
+  // Soute 1 = la plus grande (remplie en premier), puis par taille décroissante.
+  const grids = gr.grids.slice().sort((a, b) => b[0] * b[1] * b[2] - a[0] * a[1] * a[2]);
+  const hold = lp[hold3d.stop].hold, pk = RouteLogic.packHold(hold, grids);
+  hold3d.data = { grids, boxes: pk.boxes };
+  const dests = [...new Map(hold.map(c => [c.to, c])).values()].map(c => ({ to: c.to, unk: hold.some(x => x.to === c.to && x.unknown), scu: hold.filter(x => x.to === c.to && !x.unknown).reduce((a, x) => a + num(x.scu), 0) }));
+  box.innerHTML = `<div class="rt3d-h"><b>Soute en 3D</b> <select id="rtHoldStop" aria-label="Arrêt affiché">${withCargo.map(({ s, i }) => `<option value="${i}"${i === hold3d.stop ? " selected" : ""}>Après l'arrêt ${i + 1} : ${esc(s.place)}</option>`).join("")}</select>
+      <span class="rt3d-views">${[["3D", -0.7, 0.55], ["Dessus", 0, 1.5], ["Face", 0, 0.08], ["Côté", -1.5708, 0.08]].map(([n, y, p]) => `<button type="button" class="linkbtn" data-view="${y},${p}">${n}</button>`).join(" ")}</span></div>
+    <canvas id="rtHoldCv" class="rt3d-cv" aria-label="Vue 3D de la soute : une couleur par lieu de livraison"></canvas>
+    <div class="rt3d-leg">${dests.map(x => `<span><i style="background:hsl(${rtHue(x.to)} 62% 50%)"></i>${esc(x.to)} · ${x.scu ? fmt(x.scu) + " SCU" : ""}${x.unk ? (x.scu ? " + " : "") + "SCU ?" : ""}</span>`).join("")}</div>
+    <p class="muted" style="font-size:12px">${esc(rt.ship || "Vaisseau")} : ${gr.grids.length} grille${gr.grids.length > 1 ? "s" : ""}${gr.exact ? "" : " (forme approchée : vaisseau ajouté à la main)"}. Une case = 1 SCU. Porte de chaque soute : bord bleu à l'avant. Glisse pour tourner, molette pour zoomer.
+      ${pk.overflow ? `<b class="err">${pk.overflow} SCU ne tiennent pas dans les grilles.</b>` : ""}${pk.unknown ? ` ${pk.unknown} lot${pk.unknown > 1 ? "s" : ""} sans SCU non dessiné${pk.unknown > 1 ? "s" : ""}.` : ""}
+      Les caisses du jeu font souvent plusieurs SCU : garde surtout l'ordre (fond → porte) et la soute utilisée.</p>`;
+  drawHold3D();
+}
+$("#rtOut").addEventListener("change", e => { if (e.target.id === "rtHoldStop") { hold3d.stop = +e.target.value; renderHold3D(); } });
+$("#rtOut").addEventListener("click", e => { const b = e.target.closest("[data-view]"); if (!b) return; [hold3d.yaw, hold3d.pitch] = b.dataset.view.split(",").map(Number); hold3d.zoom = 1; drawHold3D(); });
+(() => {
+  let drag = null; const pts = new Map();
+  $("#rtOut").addEventListener("pointerdown", e => { if (e.target.id !== "rtHoldCv") return; e.target.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); drag = { x: e.clientX, y: e.clientY, d: null }; });
+  $("#rtOut").addEventListener("pointermove", e => {
+    if (!drag || e.target.id !== "rtHoldCv" || !pts.has(e.pointerId)) return;
+    pts.set(e.pointerId, [e.clientX, e.clientY]);
+    if (pts.size === 2) { const [a, b] = [...pts.values()], dd = Math.hypot(a[0] - b[0], a[1] - b[1]); if (drag.d) hold3d.zoom = Math.max(.4, Math.min(5, hold3d.zoom * dd / drag.d)); drag.d = dd; drawHold3D(); return; }
+    hold3d.yaw += (e.clientX - drag.x) * 0.01; hold3d.pitch = Math.max(0.02, Math.min(1.55, hold3d.pitch + (e.clientY - drag.y) * 0.01));
+    drag.x = e.clientX; drag.y = e.clientY; drawHold3D();
+  });
+  const up = e => { pts.delete(e.pointerId); if (!pts.size) drag = null; else if (drag) drag.d = null; };
+  $("#rtOut").addEventListener("pointerup", up); $("#rtOut").addEventListener("pointercancel", up);
+  $("#rtOut").addEventListener("wheel", e => { if (e.target.id !== "rtHoldCv") return; e.preventDefault(); hold3d.zoom = Math.max(.4, Math.min(5, hold3d.zoom * (e.deltaY < 0 ? 1.12 : 1 / 1.12))); drawHold3D(); }, { passive: false });
+  window.addEventListener("resize", () => drawHold3D());
+})();
 // Couleur stable par lieu de livraison (pour repérer les caisses dans le schéma de la soute).
 const rtHue = name => { let h = 0; for (const ch of String(name)) h = (h * 31 + ch.charCodeAt(0)) % 360; return h; };
 // Schéma de la soute après un arrêt : du fond (à gauche) vers la porte (à droite), une case par lot, largeur ∝ SCU.
@@ -3638,7 +3768,7 @@ function rtHoldBar(hold, cap) {
   return `<div class="rthold"><span class="rthold-end">Fond</span><div class="rthold-in">${hold.map(cell).join("")}${free > 0 ? `<div class="rthold-c rthold-free" style="flex:${free}"><span>libre ${fmt(free)} SCU</span></div>` : ""}</div><span class="rthold-end">Porte</span></div>`;
 }
 function renderRoute() {
-  $("#rtCap").value = rt.cap; $("#rtStart").value = rt.start; $("#rtShip").value = rt.ship || "";
+  $("#rtCap").value = rt.cap; $("#rtStart").value = rt.start; renderShipList();
   if (!rt.missions.length) rt.missions.push({ id: ++rtSeq, from: "", to: "", item: "", scu: "" });
   $("#rtBody").innerHTML = rt.missions.map((m, i) => `<tr data-i="${i}"><td class="num">${m.id}</td>
     <td><input type="text" list="placeList" data-k="from" value="${esc(m.from)}" placeholder="Lieu de chargement" aria-label="Chargement de la mission ${m.id}"></td>
@@ -3649,7 +3779,7 @@ function renderRoute() {
 }
 $("#rtBody").addEventListener("input", e => { const k = e.target.dataset.k, tr = e.target.closest("tr"); if (!k || !tr) return; rt.missions[+tr.dataset.i][k] = e.target.value; rtSave(); });
 $("#rtBody").addEventListener("click", e => { const b = e.target.closest("[data-rtdel]"); if (!b) return; rt.missions.splice(+b.dataset.rtdel, 1); rtSave(); renderRoute(); });
-$("#rtCap").addEventListener("input", e => { rt.cap = e.target.value; const sh = RT_SHIPS.find(x => x[0] === rt.ship); if (!sh || String(sh[1]) !== rt.cap) { rt.ship = ""; $("#rtShip").value = ""; } rtSave(); });
+$("#rtCap").addEventListener("input", e => { rt.cap = e.target.value; const sh = rtShips().find(x => x[0] === rt.ship); if (!sh || String(sh[1]) !== rt.cap) { rt.ship = ""; renderShipList(); } rtSave(); });
 $("#rtStart").addEventListener("input", e => { rt.start = e.target.value; rtSave(); });
 $("#rtAdd").addEventListener("click", () => { rt.missions.push({ id: ++rtSeq, from: "", to: "", item: "", scu: "" }); rtSave(); renderRoute(); });
 $("#rtClear").addEventListener("click", () => { rt.missions = []; rt.sigs = []; rtLive.keys.clear(); rtLive.readSig = null; rtSeq = 0; rtSave(); renderRoute(); $("#rtOut").innerHTML = ""; });
@@ -3669,7 +3799,9 @@ $("#rtGo").addEventListener("click", () => {
         return (sy ? ` · ${sy} système${sy > 1 ? "s" : ""}` : "") + (off ? ` · ${off} lieu${off > 1 ? "x" : ""} inconnu${off > 1 ? "s" : ""} du site (regroupement impossible)` : ""); })()}</p>
       <ol class="rtstops">${r.stops.map((s, si) => `<li><b>${esc(s.place)}</b> <span class="muted">${esc([s.system, s.body !== s.place.toLowerCase() ? s.body : ""].filter(Boolean).join(" · "))}${s.hop >= 10 ? " · changement de système" : s.hop === 3 ? " · autre planète" : ""}</span>
         <ul>${s.actions.map(act).join("")}</ul>${rtLoadTxt(lp[si])}<span class="muted" style="font-size:12px">Soute après l'arrêt : ${fmt(s.load)}${capTxt} SCU${rt.ship ? " · " + esc(rt.ship) : ""}</span>${lp[si].hold.length ? rtHoldBar(lp[si].hold, num(rt.cap)) : ""}</li>`).join("")}</ol>
+      <div id="rtHold3d" class="rt3d"></div>
       <p class="muted" style="font-size:12px">Schéma de la soute : du fond (à gauche) vers la porte (à droite), une couleur par lieu de livraison. Ce qui est livré en dernier va au fond, ce qui est livré au prochain arrêt reste près de la porte. La forme exacte de la grille dépend du vaisseau : garde cet ordre de profondeur.</p>` : "");
+  hold3d.plan = { stops: r.stops, lp }; hold3d.stop = -1; renderHold3D();
 });
 
 // Lecture d'une capture de contrat : texte clair de la moitié droite de l'écran (détail du contrat), puis objectifs.

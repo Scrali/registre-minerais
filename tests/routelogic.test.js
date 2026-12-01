@@ -154,3 +154,16 @@ test("Plan de chargement : livré en dernier au fond, prochain arrêt près de l
   assert.deepEqual(m[1].moves.map(c => c.mission), [1]);
   assert.deepEqual(m[1].hold.map(c => c.mission), [2, 1]);
 });
+
+test("Rangement en grilles : livré en dernier au fond de la plus grande grille, rien ne déborde sans être signalé", () => {
+  const { packHold } = globalThis.RouteLogic;
+  const hold = [{ mission: 2, to: "C", scu: 5 }, { mission: 1, to: "B", scu: 2.5 }, { mission: 3, to: "D", unknown: true, scu: 0 }];
+  const r = packHold(hold, [[1, 1, 2], [2, 1, 3]]);
+  // Grande grille (2×1×3 = 6 cases) d'abord, du fond (z = 2) vers la porte ; 2,5 SCU occupent 3 cases.
+  assert.deepEqual(r.boxes.map(b => [b.to, b.grid, b.x, b.z]), [
+    ["C", 1, 0, 2], ["C", 1, 1, 2], ["C", 1, 0, 1], ["C", 1, 1, 1], ["C", 1, 0, 0],
+    ["B", 1, 1, 0], ["B", 0, 0, 1], ["B", 0, 0, 0]]);
+  assert.equal(r.unknown, 1);
+  assert.equal(r.overflow, 0);
+  assert.equal(packHold([{ mission: 1, to: "B", scu: 10 }], [[1, 1, 2]]).overflow, 8);
+});

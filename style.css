@@ -347,3 +347,12 @@ table.mini td,table.mini th{padding:4px 10px}
 .rthold-free { border-right: 0; color: var(--muted); background: repeating-linear-gradient(45deg, transparent 0 6px, rgba(128,128,128,.08) 6px 12px); }
 .rtorder { font-size: 13px; margin: 4px 0; }
 .rtorder.warn { color: var(--warn); }
+
+/* Vue 3D de la soute */
+.rt3d { margin: 12px 0; }
+.rt3d-h { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-bottom: 6px; }
+.rt3d-views { display: inline-flex; gap: 10px; }
+.rt3d-cv { display: block; width: 100%; height: 440px; border: 1px solid var(--line); border-radius: var(--r); background: radial-gradient(ellipse at 50% 40%, rgba(60,140,200,.08), transparent 70%), var(--soft); touch-action: none; cursor: grab; }
+.rt3d-leg { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; margin: 6px 0; }
+.rt3d-leg i { display: inline-block; width: 12px; height: 12px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+@media (max-width: 600px) { .rt3d-cv { height: 320px; } }

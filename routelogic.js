@@ -165,5 +165,27 @@
     });
   }
 
-  root.RouteLogic = { loadPlan, plan, placeInfo, hop, resolvePlace, parseContract, parseContractList };
+  // Rangement des caisses dans les grilles du vaisseau, case par case (1 case = 1 SCU).
+  // hold : contenu de la soute du fond vers la porte (loadPlan) ; grids : [[largeur, hauteur, longueur], …].
+  // La porte de chaque grille est du côté z = 0 : on remplit du fond (z = longueur - 1) vers la porte, tranche par
+  // tranche (bas vers haut, gauche vers droite), en commençant par la plus grande grille. Ce qui est livré le plus
+  // tard se retrouve donc au fond de la grande soute, le prochain arrêt près des portes.
+  // Renvoie { boxes: [{ grid, x, y, z, mission, to, item }], placed, overflow, unknown } (SCU).
+  function packHold(hold, grids) {
+    const order = grids.map((g, i) => ({ g, i })).sort((a, b) => b.g[0] * b.g[1] * b.g[2] - a.g[0] * a.g[1] * a.g[2] || a.i - b.i);
+    const slots = [];
+    for (const { g: [w, h, l], i } of order) for (let z = l - 1; z >= 0; z--) for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) slots.push({ grid: i, x, y, z });
+    const boxes = []; let k = 0, overflow = 0, unknown = 0;
+    for (const c of hold) {
+      if (c.unknown) { unknown++; continue; }
+      const n = Math.ceil(Number(c.scu) - 1e-9);
+      for (let j = 0; j < n; j++) {
+        if (k >= slots.length) { overflow++; continue; }
+        boxes.push({ ...slots[k++], mission: c.mission, to: c.to, item: c.item || "" });
+      }
+    }
+    return { boxes, placed: boxes.length, overflow, unknown };
+  }
+
+  root.RouteLogic = { packHold, loadPlan, plan, placeInfo, hop, resolvePlace, parseContract, parseContractList };
 })(typeof globalThis !== "undefined" ? globalThis : window);
