@@ -3750,18 +3750,46 @@ function zoneSig(bmp, r) {
   return out;
 }
 const zoneDiff = (a, b) => { if (!a || !b) return 255; let t = 0; for (let i = 0; i < a.length; i++) t += Math.abs(a[i] - b[i]); return t / a.length; };
+// Rectangle vert du contrat sélectionné dans la liste (colonne de gauche) : rangées où la couleur verte domine.
+// Renvoie la zone de la carte { x, y, w, h } dans l'image d'origine, ou null.
+function findSelCard(bmp) {
+  const W = bmp.width, H = bmp.height, R = { x: Math.round(W * 0.05), y: Math.round(H * 0.12), w: Math.round(W * 0.28), h: Math.round(H * 0.78) };
+  const cw = 140, ch = Math.round(cw * R.h / R.w), c = document.createElement("canvas"); c.width = cw; c.height = ch;
+  const g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(bmp, R.x, R.y, R.w, R.h, 0, 0, cw, ch);
+  const d = g.getImageData(0, 0, cw, ch).data, rows = [];
+  for (let y = 0; y < ch; y++) {
+    let n = 0;
+    for (let x = 0; x < cw; x++) {
+      const i = (y * cw + x) * 4, r = d[i], gg = d[i + 1], b = d[i + 2], mx = Math.max(r, gg, b), mn = Math.min(r, gg, b);
+      if (mx < 64 || mx - mn < 0.35 * mx || gg !== mx || gg < r + 25) continue;
+      let h = 60 * ((b - r) / (mx - mn) + 2);            // teinte (le vert domine)
+      if (h >= 130 && h <= 170) n++;
+    }
+    rows.push(n > cw * 0.15);
+  }
+  // Plus long bloc de rangées vertes (trous de 2 rangées tolérés).
+  let best = null, start = -1, gap = 0;
+  for (let y = 0; y <= ch; y++) {
+    if (y < ch && rows[y]) { if (start < 0) start = y; gap = 0; continue; }
+    if (start >= 0 && y < ch && ++gap <= 2) continue;
+    if (start >= 0) { const end = y - gap; if (!best || end - start > best[1] - best[0]) best = [start, end]; start = -1; gap = 0; }
+  }
+  if (!best || (best[1] - best[0]) / ch < 0.06) return null;
+  const k = R.h / ch;
+  return { x: R.x, y: Math.round(R.y + best[0] * k), w: R.w, h: Math.max(1, Math.round((best[1] - best[0]) * k)) };
+}
 function rtLiveMsg(t, err) { $("#rtMsg").textContent = t; $("#rtMsg").className = err ? "err" : "muted"; }
 async function rtLiveStart() {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) return rtLiveMsg("Ton navigateur ne permet pas le partage d'écran : utilise Chrome, Edge ou Firefox.", true);
   try { rtLive.stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 5, width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false }); } catch (_) { return; }
   rtLive.video = document.createElement("video"); rtLive.video.muted = true; rtLive.video.srcObject = rtLive.stream;
   await rtLive.video.play().catch(() => {});
-  Object.assign(rtLive, { prev: null, still: 0, readSig: null, n: 0, black: 0 });
+  Object.assign(rtLive, { prev: null, still: 0, readSig: null, n: 0, black: 0, card: null, pendingAt: null, everCard: false });
   rtLive.stream.getVideoTracks()[0].addEventListener("ended", rtLiveStop);
   $("#rtLive").hidden = true; $("#rtLiveStop").hidden = false;
   rtLiveMsg("Préparation de la lecture…");
   await ocrWorker().catch(err => rtLiveMsg(errText(err), true));
-  rtLiveMsg("Lecture en direct active : ouvre l'onglet « Accepté » des contrats et clique sur chaque contrat de la liste, en laissant son détail affiché une seconde. Clique sur « Arrêter » à la fin.");
+  rtLiveMsg("Lecture en direct active : ouvre l'onglet « Accepté » des contrats et clique sur chaque contrat de la liste (il passe en vert), en laissant son détail affiché une seconde. Clique sur « Arrêter » à la fin.");
   rtLive.timer = setInterval(rtLiveTick, 500);
 }
 function rtLiveStop() {
@@ -3788,8 +3816,20 @@ async function rtLiveTick() {
     const sig = zoneSig(bmp, r), moving = zoneDiff(sig, rtLive.prev) > 3;
     rtLive.prev = sig;
     rtLive.still = moving ? 0 : rtLive.still + 1;
-    // Lu une fois par affichage : stable depuis environ une seconde et différent du dernier détail lu.
-    if (rtLive.still < 2 || zoneDiff(sig, rtLive.readSig) <= 6) return;
+    // Contrat sélectionné : le rectangle vert de la liste. Un changement de sélection (autre position, ou autre contrat
+    // au même endroit après défilement) confirme le changement de fenêtre ; on lit le détail une fois qu'il est stable.
+    const card = findSelCard(bmp);
+    if (card) {
+      rtLive.everCard = true;
+      const cs = zoneSig(bmp, card), moved = rtLive.card == null || Math.abs(card.y - rtLive.card.y) > H * 0.01 || zoneDiff(cs, rtLive.card.sig) > 8;
+      if (moved) { rtLive.card = { y: card.y, sig: cs }; rtLive.pendingAt = Date.now(); rtLive.still = 0; }
+      if (rtLive.pendingAt == null || Date.now() - rtLive.pendingAt < 900 || rtLive.still < 2) return;
+      rtLive.pendingAt = null;
+    } else {
+      // Pas de rectangle vert visible (liste repliée, autre écran) : repli sur le changement du détail.
+      if (rtLive.everCard) return;
+      if (rtLive.still < 2 || zoneDiff(sig, rtLive.readSig) <= 6) return;
+    }
     rtLive.readSig = sig;
     const w = await ocrWorker();
     await w.setParameters({ tessedit_pageseg_mode: "3", tessedit_char_whitelist: "" });
