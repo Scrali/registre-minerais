@@ -442,9 +442,11 @@
           <button type="button" class="linkbtn" id="rtClear">Tout effacer</button>
         </div>
         <div class="row" style="flex-wrap:wrap;gap:8px;align-items:center">
+          <button type="button" class="primary" id="rtLive">Lire l'écran en direct</button>
+          <button type="button" id="rtLiveStop" hidden>Arrêter la lecture</button>
           <button type="button" id="rtShots">Lire des captures de contrats</button>
           <input type="file" id="rtFiles" accept="image/*" multiple hidden>
-          <span class="muted" style="font-size:13px">ou colle une capture avec Ctrl+V dans cet onglet. Ouvre le détail du contrat (onglet « Accepté ») : le site lit les « Objectifs principaux ».</span>
+          <span class="muted" style="font-size:13px">En direct : partage la fenêtre du jeu, puis clique sur chaque contrat de l'onglet « Accepté » ; le site lit ses objectifs (marchandise, lieux, SCU). Ou colle une capture avec Ctrl+V.</span>
         </div>
         <div id="rtMsg" class="muted" style="font-size:13px"></div>
         <p class="muted" style="font-size:13px">Les missions restent enregistrées dans ce navigateur.</p>

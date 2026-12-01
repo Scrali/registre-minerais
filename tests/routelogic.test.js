@@ -106,3 +106,29 @@ test("Liste des contrats : « (BP) » lu entre parenthèses, débris de lecture 
   assert.deepEqual(parseContractList(txt, L).map(m => [m.from, m.to, m.size]), [
     ["ARC-L2 Lively Pathway Station", "Seraphim Station", "moyen"], ["ARC-L2 Lively Pathway Station", "Everus Harbor", "moyen"]]);
 });
+
+test("Détail : plusieurs marchandises vers un lieu, une marchandise vers deux lieux", () => {
+  const { parseContract } = globalThis.RouteLogic;
+  const L = [["ARC-L2 Lively Pathway Station", "Stanton · Lagrange"], ["Baijini Point", "Stanton · ArcCorp"], ["Port Tressler", "Stanton · microTech"]];
+  const a = `Récompense ¤ 57,750 OBJECTIFS PRINCIPAUX
+◇ Livrer 0/36 SCU de Aluminium à Port Tressler au-dessus
+de microTech.
+◇ Collecter Aluminium depuis ARC-L2 Station Lively
+Pathway.
+◇ Livrer 0/37 SCU de Tungstène à Port Tressler au-dessus
+de microTech.
+◇ Collecter Tungstène depuis ARC-L2 Station Lively
+Pathway.
+◇ Livrer 0/15 SCU de Corindon à Port Tressler au-dessus
+de microTech.
+◇ Collecter Corindon depuis ARC-L2 Station Lively
+Pathway.`;
+  assert.deepEqual(parseContract(a, L).map(m => [m.from, m.to, m.item, m.scu]), [
+    ["ARC-L2 Lively Pathway Station", "Port Tressler", "Aluminium", 36], ["ARC-L2 Lively Pathway Station", "Port Tressler", "Tungstène", 37],
+    ["ARC-L2 Lively Pathway Station", "Port Tressler", "Corindon", 15]]);
+  const b = `◇ Livrer 0/55 SCU de Aluminium à Port Tressler au-dessus de microTech.
+◇ Collecter Aluminium depuis ARC-L2 Station Lively Pathway.
+◇ Livrer 0/45 SCU de Aluminium à Baijini Point au-dessus d'ArcCorp.
+◇ Collecter Aluminium depuis ARC-L2 Station Lively Pathway.`;
+  assert.deepEqual(parseContract(b, L).map(m => [m.to, m.item, m.scu]), [["Port Tressler", "Aluminium", 55], ["Baijini Point", "Aluminium", 45]]);
+});

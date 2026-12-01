@@ -3629,7 +3629,7 @@ $("#rtBody").addEventListener("click", e => { const b = e.target.closest("[data-
 $("#rtCap").addEventListener("input", e => { rt.cap = e.target.value; rtSave(); });
 $("#rtStart").addEventListener("input", e => { rt.start = e.target.value; rtSave(); });
 $("#rtAdd").addEventListener("click", () => { rt.missions.push({ id: ++rtSeq, from: "", to: "", item: "", scu: "" }); rtSave(); renderRoute(); });
-$("#rtClear").addEventListener("click", () => { rt.missions = []; rt.sigs = []; rtSeq = 0; rtSave(); renderRoute(); $("#rtOut").innerHTML = ""; });
+$("#rtClear").addEventListener("click", () => { rt.missions = []; rt.sigs = []; rtLive.keys.clear(); rtLive.readSig = null; rtSeq = 0; rtSave(); renderRoute(); $("#rtOut").innerHTML = ""; });
 $("#rtGo").addEventListener("click", () => {
   const ms = rt.missions.filter(m => m.from || m.to || m.scu);
   const r = RouteLogic.plan(ms, { capacity: num(rt.cap), start: rt.start.trim(), places: GAME_PLACES });
@@ -3675,6 +3675,18 @@ async function readContractShot(file) {
     return [...list, ...detail];
   } finally { bmp.close && bmp.close(); }
 }
+// Ajoute une mission lue (liste : SCU inconnus ; détail : SCU connus). Même trajet lu sur la liste puis sur le détail :
+// la ligne vague est complétée. force : contrat reconnu comme nouveau (lecture en direct), même s'il ressemble à un autre.
+function rtAdd(m, force = false) {
+  const known = m.scu != null, sameWay = x => norm(x.from) === norm(m.from) && norm(x.to) === norm(m.to);
+  const item = known ? m.item + (m.also && m.also.length ? ` (aussi à collecter : ${m.also.join(", ")})` : "") : `Transport ${m.size} (SCU inconnus)`;
+  if (known && !force && rt.missions.some(x => sameWay(x) && norm(x.item) === norm(item) && num(x.scu) === m.scu)) return false;
+  const vague = known && rt.missions.find(x => sameWay(x) && !num(x.scu));
+  const target = vague || rt.missions.find(x => !x.from && !x.to && !x.scu);
+  const row = { id: target ? target.id : ++rtSeq, from: m.from, to: m.to, item, scu: known ? String(m.scu) : "" };
+  if (target) Object.assign(target, row); else rt.missions.push(row);
+  return true;
+}
 async function rtReadFiles(files) {
   const imgs = [...files].filter(f => /^image\//.test(f.type)); if (!imgs.length) return;
   let added = 0, empty = 0, again = 0;
@@ -3689,23 +3701,89 @@ async function rtReadFiles(files) {
     const listed = ms.filter(m => m.scu == null), sig = listed.map(m => `${norm(m.from)}>${norm(m.to)}:${m.size}`).join(";");
     if (listed.length && rt.sigs.includes(sig)) { again++; ms = ms.filter(m => m.scu != null); }
     else if (listed.length) rt.sigs = [...rt.sigs, sig].slice(-30);
-    for (const m of ms) {
-      const known = m.scu != null, sameWay = x => norm(x.from) === norm(m.from) && norm(x.to) === norm(m.to);
-      const item = known ? m.item + (m.also && m.also.length ? ` (aussi à collecter : ${m.also.join(", ")})` : "") : `Transport ${m.size} (SCU inconnus)`;
-      // Déjà présente ; ou même trajet lu sur la liste (SCU inconnus) puis sur le détail (SCU connus) : la ligne est complétée.
-      if (known && rt.missions.some(x => sameWay(x) && norm(x.item) === norm(m.item) && num(x.scu) === m.scu)) continue;
-      const vague = known && rt.missions.find(x => sameWay(x) && !num(x.scu));
-      const target = vague || rt.missions.find(x => !x.from && !x.to && !x.scu);
-      const row = { id: target ? target.id : ++rtSeq, from: m.from, to: m.to, item, scu: known ? String(m.scu) : "" };
-      if (target) Object.assign(target, row); else rt.missions.push(row);
-      added++;
-    }
+    for (const m of ms) if (rtAdd(m)) added++;
   }
   rtSave(); renderRoute();
   $("#rtMsg").textContent = `${added} mission${added > 1 ? "s ajoutées" : " ajoutée"}${again ? ` · ${again} capture${again > 1 ? "s" : ""} déjà lue${again > 1 ? "s" : ""} (rien ajouté)` : ""}${empty ? ` · ${empty} capture${empty > 1 ? "s" : ""} sans objectif lisible (ouvre le détail du contrat avant la capture)` : ""}. Vérifie les lieux et les SCU (si deux captures se chevauchent, retire les contrats en double), puis calcule l'itinéraire.`;
 }
 $("#rtShots").addEventListener("click", () => $("#rtFiles").click());
 $("#rtFiles").addEventListener("change", e => { rtReadFiles(e.target.files); e.target.value = ""; });
+// ---------- Transports : lecture en direct de l'écran des contrats ----------
+// Le joueur clique sur chaque contrat de la liste ; quand le détail affiché à droite est stable et a changé, le site lit
+// les « Objectifs principaux » (marchandise, départ, arrivée, SCU) et la récompense. Un contrat déjà lu (mêmes objectifs et
+// même récompense) n'est jamais ajouté deux fois ; deux contrats aux mêmes objectifs mais de récompenses différentes, si.
+const rtLive = { stream: null, video: null, timer: null, busy: false, prev: null, still: 0, readSig: null, keys: new Set(), n: 0 };
+// Empreinte réduite (48×24 niveaux de gris) d'une zone : sert à voir si le détail a changé ou bouge encore.
+function zoneSig(bmp, r) {
+  const c = document.createElement("canvas"); c.width = 48; c.height = 24;
+  const g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(bmp, r.x, r.y, r.w, r.h, 0, 0, 48, 24);
+  const d = g.getImageData(0, 0, 48, 24).data, out = new Uint8Array(48 * 24);
+  for (let i = 0; i < out.length; i++) out[i] = (d[i * 4] + d[i * 4 + 1] + d[i * 4 + 2]) / 3;
+  return out;
+}
+const zoneDiff = (a, b) => { if (!a || !b) return 255; let t = 0; for (let i = 0; i < a.length; i++) t += Math.abs(a[i] - b[i]); return t / a.length; };
+function rtLiveMsg(t, err) { $("#rtMsg").textContent = t; $("#rtMsg").className = err ? "err" : "muted"; }
+async function rtLiveStart() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) return rtLiveMsg("Ton navigateur ne permet pas le partage d'écran : utilise Chrome, Edge ou Firefox.", true);
+  try { rtLive.stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 5, width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false }); } catch (_) { return; }
+  rtLive.video = document.createElement("video"); rtLive.video.muted = true; rtLive.video.srcObject = rtLive.stream;
+  await rtLive.video.play().catch(() => {});
+  Object.assign(rtLive, { prev: null, still: 0, readSig: null, n: 0, black: 0 });
+  rtLive.stream.getVideoTracks()[0].addEventListener("ended", rtLiveStop);
+  $("#rtLive").hidden = true; $("#rtLiveStop").hidden = false;
+  rtLiveMsg("Préparation de la lecture…");
+  await ocrWorker().catch(err => rtLiveMsg(errText(err), true));
+  rtLiveMsg("Lecture en direct active : ouvre l'onglet « Accepté » des contrats et clique sur chaque contrat de la liste, en laissant son détail affiché une seconde. Clique sur « Arrêter » à la fin.");
+  rtLive.timer = setInterval(rtLiveTick, 500);
+}
+function rtLiveStop() {
+  clearInterval(rtLive.timer); rtLive.timer = null;
+  if (rtLive.stream) rtLive.stream.getTracks().forEach(t => t.stop());
+  rtLive.stream = null; rtLive.video = null;
+  $("#rtLive").hidden = false; $("#rtLiveStop").hidden = true;
+  rtLiveMsg(`Lecture arrêtée : ${rtLive.n} contrat${rtLive.n > 1 ? "s lus" : " lu"}. Vérifie les lieux et les SCU, puis calcule l'itinéraire.`);
+}
+async function rtLiveTick() {
+  if (rtLive.busy || !rtLive.video || rtLive.video.readyState < 2) return;
+  rtLive.busy = true;
+  let bmp = null;
+  try {
+    bmp = await createImageBitmap(rtLive.video);
+    if (isBlackFrame(bmp)) {
+      if (++rtLive.black === 6) rtLiveMsg("L'image partagée est noire : relance en choisissant « Écran entier », ou mets le jeu en mode « Sans bordure » (Options › Graphismes).", true);
+      return;
+    }
+    rtLive.black = 0;
+    const W = bmp.width, H = bmp.height;
+    // Détail du contrat : en-tête (titre, récompense) et objectifs, à droite de la liste.
+    const r = { x: Math.round(W * 0.33), y: Math.round(H * 0.12), w: Math.round(W * 0.67), h: Math.round(H * 0.73) };
+    const sig = zoneSig(bmp, r), moving = zoneDiff(sig, rtLive.prev) > 3;
+    rtLive.prev = sig;
+    rtLive.still = moving ? 0 : rtLive.still + 1;
+    // Lu une fois par affichage : stable depuis environ une seconde et différent du dernier détail lu.
+    if (rtLive.still < 2 || zoneDiff(sig, rtLive.readSig) <= 6) return;
+    rtLive.readSig = sig;
+    const w = await ocrWorker();
+    await w.setParameters({ tessedit_pageseg_mode: "3", tessedit_char_whitelist: "" });
+    const k = Math.max(0.7, Math.min(3, 3000 / Math.max(W, H)));
+    const text = (await w.recognize(ocrCanvas(bmp, r, k))).data.text;
+    if (!rtLive.timer) return;
+    const ms = RouteLogic.parseContract(text, GAME_PLACES);
+    if (!ms.length) { rtLiveMsg("Détail affiché sans objectif lisible : ouvre un contrat de l'onglet « Accepté » (les objectifs doivent être visibles)."); return; }
+    const reward = (text.match(/R[ée]compense[\s\S]{0,60}?(\d{1,3}(?:[ ,.]\d{3})+|\d{4,})/i) || [])[1] || "";
+    const key = ms.map(m => `${norm(m.from)}>${norm(m.to)}:${norm(m.item)}:${m.scu}`).join(";") + "|" + reward.replace(/\D/g, "");
+    const what = ms.map(m => `${fmt(m.scu)} SCU de ${m.item} → ${m.to}`).join(", ");
+    if (rtLive.keys.has(key)) { rtLiveMsg(`Déjà lu : ${what}. Clique sur le contrat suivant.`); return; }
+    rtLive.keys.add(key);
+    // Un nouveau contrat est toujours ajouté, même s'il a les mêmes objectifs qu'un autre (récompense différente).
+    let added = 0; for (const m of ms) if (rtAdd(m, true)) added++;
+    rtLive.n++; rtSave(); renderRoute();
+    rtLiveMsg(`Contrat ${rtLive.n} lu : ${what}${reward ? ` (récompense ${reward})` : ""}. Clique sur le contrat suivant, ou sur « Arrêter ».`);
+  } catch (err) { console.warn(err); }
+  finally { if (bmp && bmp.close) bmp.close(); rtLive.busy = false; }
+}
+$("#rtLive").addEventListener("click", rtLiveStart);
+$("#rtLiveStop").addEventListener("click", rtLiveStop);
 document.addEventListener("paste", e => {
   if ($("#routeView").hidden) return;
   const files = [...(e.clipboardData && e.clipboardData.files || [])]; if (files.length) { e.preventDefault(); rtReadFiles(files); }
