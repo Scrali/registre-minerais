@@ -3615,7 +3615,7 @@ const rt = (() => { try { return JSON.parse(localStorage.getItem("registre.route
 const rtSave = () => { try { localStorage.setItem("registre.route", JSON.stringify(rt)); } catch (_) {} };
 let rtSeq = rt.missions.reduce((m, x) => Math.max(m, x.id || 0), 0);
 // Vaisseaux et grilles de soute : fichier shipgrids.js (API Star Citizen Wiki). Repli si le fichier manque.
-const RT_SHIPS = (window.SHIP_GRIDS || []).filter(x => x.cap >= 2).map(x => [x.n, x.cap, x.g]);
+const RT_SHIPS = (window.SHIP_GRIDS || []).filter(x => x.cap >= 2).map(x => [x.n, x.cap, x.g, x.p || null]);
 // Liste complète : vaisseaux du site, puis ceux enregistrés par le joueur (gardés dans ce navigateur).
 const rtShips = () => [...RT_SHIPS, ...(Array.isArray(rt.myShips) ? rt.myShips : [])];
 function renderShipList() {
@@ -3650,7 +3650,7 @@ $("#rtShipDel").addEventListener("click", () => {
 // Grilles du vaisseau choisi ; vaisseau ajouté à la main : une grille approchée (4 de large, 2 de haut).
 function rtGrids() {
   const sh = rtShips().find(x => x[0] === rt.ship);
-  if (sh && Array.isArray(sh[2]) && sh[2].length) return { grids: sh[2], exact: true };
+  if (sh && Array.isArray(sh[2]) && sh[2].length) return { grids: sh[2], pos: sh[3] || null, exact: true };
   const cap = Math.round(num(rt.cap));
   return cap > 0 ? { grids: [[4, 2, Math.max(1, Math.ceil(cap / 8))]], exact: false } : { grids: [], exact: false };
 }
@@ -3663,32 +3663,28 @@ function drawHold3D() {
   if (cv.width !== Math.round(W * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
   const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
   const css = getComputedStyle(document.documentElement), ink = css.getPropertyValue("--ink").trim() || "#16212a", line = css.getPropertyValue("--line").trim() || "#d3dbdf";
-  // Disposition : grilles en rangées (le long de x), une nouvelle rangée vers l'arrière quand la rangée est assez large,
-  // pour garder une vue d'ensemble compacte même avec beaucoup de grilles (Ironclad, Hull C).
-  const area = d.grids.reduce((a, [w, , l]) => a + (w + 1.5) * (l + 1.5), 0), rowMax = Math.max(Math.max(...d.grids.map(x => x[0])), Math.sqrt(area) * 1.4);
-  const off = [], offZ = []; let ox = 0, oz = 0, rowL = 0, maxX = 0;
-  for (const [w, , l] of d.grids) {
-    if (ox > 0 && ox + w > rowMax) { oz += rowL + 2; ox = 0; rowL = 0; }
-    off.push(ox); offZ.push(oz); ox += w + 1.5; rowL = Math.max(rowL, l); maxX = Math.max(maxX, ox - 1.5);
-  }
-  const maxH = Math.max(...d.grids.map(x => x[1])), cx = maxX / 2, cy = maxH / 2, cz = (oz + rowL) / 2;
+  // Grilles déjà placées (renderHold3D) : { w, h, l, x, z }, l'avant du vaisseau vers z = 0.
+  const off = d.grids.map(q => q.x), offZ = d.grids.map(q => q.z);
+  let x0w = Infinity, x1w = -Infinity, z0w = Infinity, z1w = -Infinity;
+  for (const q of d.grids) { x0w = Math.min(x0w, q.x); x1w = Math.max(x1w, q.x + q.w); z0w = Math.min(z0w, q.z); z1w = Math.max(z1w, q.z + q.l); }
+  const maxH = Math.max(...d.grids.map(q => q.h)), cx = (x0w + x1w) / 2, cy = maxH / 2, cz = (z0w + z1w) / 2;
   const cyw = Math.cos(hold3d.yaw), syw = Math.sin(hold3d.yaw), cp = Math.cos(hold3d.pitch), sp = Math.sin(hold3d.pitch);
   const rot = (x, y, z) => { x -= cx; y -= cy; z -= cz; const x1 = x * cyw - z * syw, z1 = x * syw + z * cyw; return [x1, y * cp - z1 * sp, y * sp + z1 * cp]; };
   // Échelle : les coins de toutes les grilles tiennent dans le canevas, centrés.
   let x0b = Infinity, x1b = -Infinity, y0b = Infinity, y1b = -Infinity;
-  d.grids.forEach(([w, h, l], gi) => { for (const [x, y, z] of [[0, 0, 0], [w, 0, 0], [0, 0, l], [w, 0, l], [0, h, 0], [w, h, 0], [0, h, l], [w, h, l]]) {
+  d.grids.forEach(({ w, h, l }, gi) => { for (const [x, y, z] of [[0, 0, 0], [w, 0, 0], [0, 0, l], [w, 0, l], [0, h, 0], [w, h, 0], [0, h, l], [w, h, l]]) {
     const [a, b] = rot(off[gi] + x, y, offZ[gi] + z); x0b = Math.min(x0b, a); x1b = Math.max(x1b, a); y0b = Math.min(y0b, b); y1b = Math.max(y1b, b); } });
   const k = Math.min((W - 24) / Math.max(1e-6, x1b - x0b), (H - 24) / Math.max(1e-6, y1b - y0b)) * hold3d.zoom, mx = (x0b + x1b) / 2, my = (y0b + y1b) / 2;
   const P = (x, y, z) => { const [a, b, c] = rot(x, y, z); return [W / 2 + (a - mx) * k, H / 2 - (b - my) * k, c]; };
   // Sol et contour de chaque grille.
-  d.grids.forEach(([w, h, l], gi) => {
+  d.grids.forEach(({ w, h, l, name }, gi) => {
     const x0 = off[gi], z0 = offZ[gi], fl = [P(x0, 0, z0), P(x0 + w, 0, z0), P(x0 + w, 0, z0 + l), P(x0, 0, z0 + l)];
     g.beginPath(); fl.forEach(([x, y], n) => n ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath();
     g.fillStyle = "rgba(60,140,200,.10)"; g.fill();
     // Porte : bord avant du sol, plus marqué.
     g.strokeStyle = "rgba(60,140,200,.9)"; g.lineWidth = 2; g.beginPath(); g.moveTo(fl[0][0], fl[0][1]); g.lineTo(fl[1][0], fl[1][1]); g.stroke();
     const lab = P(x0 + w / 2, 0, z0 + l / 2); g.fillStyle = ink; g.globalAlpha = .55; g.font = "600 12px system-ui"; g.textAlign = "center";
-    g.fillText(`Soute ${gi + 1}`, lab[0], lab[1]); g.globalAlpha = 1;
+    g.fillText(name || `Soute ${gi + 1}`, lab[0], lab[1]); g.globalAlpha = 1;
   });
   // Faces visibles des caisses, triées de la plus lointaine à la plus proche.
   const occ = new Set(d.boxes.map(b => `${b.grid},${b.x},${b.y},${b.z}`));
@@ -3714,7 +3710,7 @@ function drawHold3D() {
   }
   // Arêtes des grilles par-dessus (volume disponible).
   g.strokeStyle = "rgba(60,140,200,.55)"; g.lineWidth = 1;
-  d.grids.forEach(([w, h, l], gi) => {
+  d.grids.forEach(({ w, h, l }, gi) => {
     const x0 = off[gi], z0 = offZ[gi], c = [[0, 0, 0], [w, 0, 0], [w, 0, l], [0, 0, l], [0, h, 0], [w, h, 0], [w, h, l], [0, h, l]].map(([x, y, z]) => P(x0 + x, y, z0 + z));
     for (const [a, b] of [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]]) { g.beginPath(); g.moveTo(c[a][0], c[a][1]); g.lineTo(c[b][0], c[b][1]); g.stroke(); }
   });
@@ -3725,16 +3721,25 @@ function renderHold3D() {
   const withCargo = stops.map((s, i) => ({ s, i })).filter(({ i }) => lp[i].hold.length);
   if (!withCargo.length || !gr.grids.length) { box.innerHTML = ""; return; }
   if (!withCargo.some(x => x.i === hold3d.stop)) hold3d.stop = withCargo[0].i;
-  // Soute 1 = la plus grande (remplie en premier), puis par taille décroissante.
-  const grids = gr.grids.slice().sort((a, b) => b[0] * b[1] * b[2] - a[0] * a[1] * a[2]);
-  const hold = lp[hold3d.stop].hold, pk = RouteLogic.packHold(hold, grids);
-  hold3d.data = { grids, boxes: pk.boxes };
+  // Grilles placées : positions du fichier des vaisseaux quand elles existent (emplacements nommés), sinon en rangées.
+  // Remplissage : la plus grande grille d'abord, les casiers intérieurs en dernier.
+  let objs = gr.grids.map((q, i) => ({ w: q[0], h: q[1], l: q[2], pos: gr.pos && gr.pos[i] }));
+  objs.sort((a, b) => ((a.pos && a.pos[3]) ? 1 : 0) - ((b.pos && b.pos[3]) ? 1 : 0) || b.w * b.h * b.l - a.w * a.h * a.l);
+  objs.forEach((q, i) => { q.name = `Soute ${i + 1}` + (q.pos ? ` · ${q.pos[2]}` : ""); });
+  if (objs.every(q => q.pos)) objs.forEach(q => { q.x = q.pos[0]; q.z = q.pos[1]; });
+  else {
+    const area = objs.reduce((a, q) => a + (q.w + 1.5) * (q.l + 1.5), 0), rowMax = Math.max(Math.max(...objs.map(q => q.w)), Math.sqrt(area) * 1.4);
+    let ox = 0, oz = 0, rowL = 0;
+    for (const q of objs) { if (ox > 0 && ox + q.w > rowMax) { oz -= rowL + 2; ox = 0; rowL = 0; } q.x = ox; q.z = oz - q.l; ox += q.w + 1.5; rowL = Math.max(rowL, q.l); }
+  }
+  const hold = lp[hold3d.stop].hold, pk = RouteLogic.packHold(hold, objs.map(q => [q.w, q.h, q.l]));
+  hold3d.data = { grids: objs, boxes: pk.boxes };
   const dests = [...new Map(hold.map(c => [c.to, c])).values()].map(c => ({ to: c.to, unk: hold.some(x => x.to === c.to && x.unknown), scu: hold.filter(x => x.to === c.to && !x.unknown).reduce((a, x) => a + num(x.scu), 0) }));
   box.innerHTML = `<div class="rt3d-h"><b>Soute en 3D</b> <select id="rtHoldStop" aria-label="Arrêt affiché">${withCargo.map(({ s, i }) => `<option value="${i}"${i === hold3d.stop ? " selected" : ""}>Après l'arrêt ${i + 1} : ${esc(s.place)}</option>`).join("")}</select>
       <span class="rt3d-views">${[["3D", -0.7, 0.55], ["Dessus", 0, 1.5], ["Face", 0, 0.08], ["Côté", -1.5708, 0.08]].map(([n, y, p]) => `<button type="button" class="linkbtn" data-view="${y},${p}">${n}</button>`).join(" ")}</span></div>
     <canvas id="rtHoldCv" class="rt3d-cv" aria-label="Vue 3D de la soute : une couleur par lieu de livraison"></canvas>
     <div class="rt3d-leg">${dests.map(x => `<span><i style="background:hsl(${rtHue(x.to)} 62% 50%)"></i>${esc(x.to)} · ${x.scu ? fmt(x.scu) + " SCU" : ""}${x.unk ? (x.scu ? " + " : "") + "SCU ?" : ""}</span>`).join("")}</div>
-    <p class="muted" style="font-size:12px">${esc(rt.ship || "Vaisseau")} : ${gr.grids.length} grille${gr.grids.length > 1 ? "s" : ""}${gr.exact ? "" : " (forme approchée : vaisseau ajouté à la main)"}. Une case = 1 SCU. Porte de chaque soute : bord bleu à l'avant. Glisse pour tourner, molette pour zoomer.
+    <p class="muted" style="font-size:12px">${esc(rt.ship || "Vaisseau")} : ${gr.grids.length} grille${gr.grids.length > 1 ? "s" : ""}${!gr.exact ? " (forme approchée : vaisseau ajouté à la main)" : gr.pos ? ", placées comme dans le vaisseau (avant en haut de la vue de dessus)" : " (emplacement réel inconnu : grilles posées côte à côte)"}. Une case = 1 SCU. Chaque soute se remplit de l'avant vers l'arrière (bord bleu). Glisse pour tourner, molette pour zoomer.
       ${pk.overflow ? `<b class="err">${pk.overflow} SCU ne tiennent pas dans les grilles.</b>` : ""}${pk.unknown ? ` ${pk.unknown} lot${pk.unknown > 1 ? "s" : ""} sans SCU non dessiné${pk.unknown > 1 ? "s" : ""}.` : ""}
       Les caisses du jeu font souvent plusieurs SCU : garde surtout l'ordre (fond → porte) et la soute utilisée.</p>`;
   drawHold3D();
