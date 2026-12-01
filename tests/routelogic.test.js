@@ -62,10 +62,10 @@ test("Capture d'un contrat : objectifs lus en mission (reste à livrer, lieux ra
     ◇ Livrer 2/6 SCU de Ferraille à Baijini Point au-dessus d'ArcCorp.
     ◇ Collecter Ferraille depuis ARC-L3 Station Modern Express.`;
   assert.deepEqual(parseContract(txt, L), [
-    { from: "ARC-L3 Modern Express Station", also: [], to: "Baijini Point", item: "Déchets", scu: 5 },
-    { from: "ARC-L3 Modern Express Station", also: [], to: "Baijini Point", item: "Ferraille", scu: 4 }]);
+    { from: "ARC-L3 Modern Express Station", also: [], to: "Baijini Point", item: "Déchets", scu: 5, box: 0 },
+    { from: "ARC-L3 Modern Express Station", also: [], to: "Baijini Point", item: "Ferraille", scu: 4, box: 0 }]);
   assert.deepEqual(parseContract("Deliver 0/3 SCU of Waste to Area18 above ArcCorp. Collect Waste from Lorville.", L),
-    [{ from: "Lorville", also: [], to: "Area18", item: "Waste", scu: 3 }]);
+    [{ from: "Lorville", also: [], to: "Area18", item: "Waste", scu: 3, box: 0 }]);
   assert.deepEqual(parseContract("Livrer 6/6 SCU de Fer à Lorville.", L), [], "déjà livré : rien à faire");
 });
 
@@ -155,15 +155,22 @@ test("Plan de chargement : livré en dernier au fond, prochain arrêt près de l
   assert.deepEqual(m[1].hold.map(c => c.mission), [2, 1]);
 });
 
-test("Rangement en grilles : livré en dernier au fond de la plus grande grille, rien ne déborde sans être signalé", () => {
-  const { packHold } = globalThis.RouteLogic;
-  const hold = [{ mission: 2, to: "C", scu: 5 }, { mission: 1, to: "B", scu: 2.5 }, { mission: 3, to: "D", unknown: true, scu: 0 }];
-  const r = packHold(hold, [[1, 1, 2], [2, 1, 3]]);
-  // Grande grille (2×1×3 = 6 cases) d'abord, du fond (z = 2) vers la porte ; 2,5 SCU occupent 3 cases.
-  assert.deepEqual(r.boxes.map(b => [b.to, b.grid, b.x, b.z]), [
-    ["C", 1, 0, 2], ["C", 1, 1, 2], ["C", 1, 0, 1], ["C", 1, 1, 1], ["C", 1, 0, 0],
-    ["B", 1, 1, 0], ["B", 0, 0, 1], ["B", 0, 0, 0]]);
-  assert.equal(r.unknown, 1);
-  assert.equal(r.overflow, 0);
-  assert.equal(packHold([{ mission: 1, to: "B", scu: 10 }], [[1, 1, 2]]).overflow, 8);
+test("Caisses : découpe en tailles du jeu, caisses entières et groupées, taille max de la grille respectée", () => {
+  const { packHold, boxesFor, parseContract } = globalThis.RouteLogic;
+  assert.deepEqual(boxesFor(15, 4), [4, 4, 4, 2, 1]);
+  assert.deepEqual(boxesFor(40, 32), [32, 8]);
+  assert.deepEqual(boxesFor(2.5, 1), [1, 1, 1]);
+  // Grille 4×2×4 (32 cases) acceptant des caisses de 8 SCU au plus ; lot livré en dernier (C) d'abord, au fond.
+  const r = packHold([{ mission: 2, to: "C", scu: 16, box: 8 }, { mission: 1, to: "B", scu: 6, box: 4 }, { mission: 3, to: "D", unknown: true }], [[4, 2, 4, 8]]);
+  assert.deepEqual(r.boxes.map(b => [b.to, b.size, b.x, b.y, b.z, b.w, b.h, b.l]), [
+    ["C", 8, 0, 0, 2, 2, 2, 2], ["C", 8, 2, 0, 2, 2, 2, 2],            // deux caisses de 8 au fond (z 2-3)
+    ["B", 4, 0, 0, 0, 2, 1, 2], ["B", 2, 2, 0, 0, 1, 1, 2]]);          // puis 4 + 2 devant, groupées
+  assert.equal(r.placed, 22); assert.equal(r.overflow, 0); assert.equal(r.unknown, 1);
+  // Caisses de 16 refusées par une grille limitée à 1 SCU (Ironclad) : découpées en caisses de 1.
+  const iron = packHold([{ mission: 1, to: "B", scu: 16, box: 16 }], [[6, 6, 10, 1]]);
+  assert.ok(iron.boxes.every(b => b.size === 1)); assert.equal(iron.placed, 16);
+  // Trop pour la soute : signalé.
+  assert.equal(packHold([{ mission: 1, to: "B", scu: 10, box: 1 }], [[1, 1, 2, 1]]).overflow, 8);
+  // Taille max lue dans le détail du contrat.
+  assert.equal(parseContract("Les conteneurs ne dépasseront pas 4 SCU. Livrer 0/15 SCU de Corindon à Lorville. Collecter Corindon depuis Area18.", [])[0].box, 4);
 });

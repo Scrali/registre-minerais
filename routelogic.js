@@ -31,13 +31,13 @@
       const scu = Number(m.scu);
       if (!m.from || !m.to) { errors.push({ id: m.id, error: "mission incomplète (départ et arrivée)" }); continue; }
       // SCU inconnus (lus sur la liste des contrats) : la mission est planifiée, sans contrôle de la soute.
-      if (!(scu > 0)) { chunks.push({ mission: m.id, item: m.item || "", scu: 0, unknown: true, from: placeInfo(m.from, places), to: placeInfo(m.to, places), part: 1, parts: 1 }); continue; }
+      if (!(scu > 0)) { chunks.push({ mission: m.id, item: m.item || "", box: Number(m.box) || 0, scu: 0, unknown: true, from: placeInfo(m.from, places), to: placeInfo(m.to, places), part: 1, parts: 1 }); continue; }
       // Mission plus grosse que la soute : découpée en voyages de la taille de la soute au plus.
       let left = Math.round(scu * 1000) / 1000, part = 0;
       const parts = Math.ceil(left / cap) || 1;
       while (left > 0) {
         const s = Math.min(left, cap);
-        chunks.push({ mission: m.id, item: m.item || "", scu: s, from: placeInfo(m.from, places), to: placeInfo(m.to, places),
+        chunks.push({ mission: m.id, item: m.item || "", box: Number(m.box) || 0, scu: s, from: placeInfo(m.from, places), to: placeInfo(m.to, places),
                       part: ++part, parts });
         left = Math.round((left - s) * 1000) / 1000;
       }
@@ -48,13 +48,13 @@
       const actions = [];
       for (const c of onboard.filter(c => norm(c.to.name) === norm(place.name))) {
         onboard.splice(onboard.indexOf(c), 1); load = Math.round((load - c.scu) * 1000) / 1000;
-        actions.push({ type: "unload", mission: c.mission, item: c.item, scu: c.scu, unknown: !!c.unknown, part: c.part, parts: c.parts });
+        actions.push({ type: "unload", mission: c.mission, item: c.item, box: c.box, scu: c.scu, unknown: !!c.unknown, part: c.part, parts: c.parts });
       }
       // Chargements ici : d'abord ceux dont la livraison est la plus proche (on se libère plus vite).
       for (const c of pending.filter(c => norm(c.from.name) === norm(place.name)).sort((a, b) => hop(place, a.to) - hop(place, b.to))) {
         if (load + c.scu > cap + 1e-9) continue;
         pending.splice(pending.indexOf(c), 1); onboard.push(c); load = Math.round((load + c.scu) * 1000) / 1000;
-        actions.push({ type: "load", mission: c.mission, item: c.item, scu: c.scu, unknown: !!c.unknown, part: c.part, parts: c.parts });
+        actions.push({ type: "load", mission: c.mission, item: c.item, box: c.box, scu: c.scu, unknown: !!c.unknown, part: c.part, parts: c.parts });
       }
       if (actions.length) { stops.push({ place: place.name, system: place.system, body: place.body, hop: extraCost, actions, load }); cost += extraCost; }
       pos = place;
@@ -105,6 +105,9 @@
   function parseContract(text, places = []) {
     const t = String(text || "").replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, " ");
     const pick = new Map(), out = [];
+    // Taille maximale des caisses du contrat (« Les conteneurs ne dépasseront pas 4 SCU », « containers … 4 SCU »).
+    const bm = t.match(/conteneurs?\s+ne\s+d[ée]passeront\s+pas\s+(\d+)\s*SCU/i) || t.match(/containers?[^.]{0,40}?(?:exceed|larger than|up to|max(?:imum)?)\D{0,10}(\d+)\s*SCU/i);
+    const box = bm && [1, 2, 4, 8, 16, 24, 32].includes(+bm[1]) ? +bm[1] : 0;
     for (const m of t.matchAll(/(?:Collecter|Collect)\s+(.+?)\s+(?:depuis|from)\s+(.+?)(?:\.|(?=\s*(?:Livrer|Deliver|Collecter|Collect)\b)|$)/gi)) {
       const item = m[1].trim(), k = norm(item);
       if (!pick.has(k)) pick.set(k, []);
@@ -113,7 +116,7 @@
     for (const m of t.matchAll(/(?:Livrer|Deliver)\s+(\d+)\s*\/\s*(\d+)\s*SCU\s+(?:de|d'|of)\s*(.+?)\s+(?:à|a|to)\s+(.+?)(?:\.|(?=\s*(?:Livrer|Deliver|Collecter|Collect)\b)|$)/gi)) {
       const done = +m[1], total = +m[2], item = m[3].trim(), from = pick.get(norm(item)) || [];
       if (!(total > done)) continue;
-      out.push({ from: from[0] || "", also: from.slice(1), to: resolvePlace(m[4], places), item, scu: total - done });
+      out.push({ from: from[0] || "", also: from.slice(1), to: resolvePlace(m[4], places), item, scu: total - done, box });
     }
     return out;
   }
@@ -154,7 +157,7 @@
     const onboard = [];
     return stops.map((s, i) => {
       for (const a of s.actions) if (a.type === "unload") { const j = onboard.findIndex(c => key(c) === key(a)); if (j >= 0) onboard.splice(j, 1); }
-      const here = s.actions.filter(a => a.type === "load").map(a => ({ mission: a.mission, part: a.part, item: a.item, scu: a.scu,
+      const here = s.actions.filter(a => a.type === "load").map(a => ({ mission: a.mission, part: a.part, item: a.item, box: a.box, scu: a.scu,
         unknown: a.unknown, at: unloadAt.has(key(a)) ? unloadAt.get(key(a)) : Infinity, to: unloadAt.has(key(a)) ? stops[unloadAt.get(key(a))].place : "" }));
       const order = here.slice().sort((a, b) => b.at - a.at || a.mission - b.mission);
       const latest = order.length ? order[0].at : -1;
@@ -165,27 +168,57 @@
     });
   }
 
-  // Rangement des caisses dans les grilles du vaisseau, case par case (1 case = 1 SCU).
-  // hold : contenu de la soute du fond vers la porte (loadPlan) ; grids : [[largeur, hauteur, longueur], …].
-  // La porte de chaque grille est du côté z = 0 : on remplit du fond (z = longueur - 1) vers la porte, tranche par
-  // tranche (bas vers haut, gauche vers droite), en commençant par la plus grande grille. Ce qui est livré le plus
-  // tard se retrouve donc au fond de la grande soute, le prochain arrêt près des portes.
-  // Renvoie { boxes: [{ grid, x, y, z, mission, to, item }], placed, overflow, unknown } (SCU).
+  // Caisses standard du jeu (SCU) et leurs dimensions en cases de 1 SCU [largeur, hauteur, longueur].
+  const BOX = { 1: [1, 1, 1], 2: [1, 1, 2], 4: [2, 1, 2], 8: [2, 2, 2], 16: [2, 2, 4], 24: [2, 2, 6], 32: [2, 2, 8] };
+  const BOX_SIZES = [32, 24, 16, 8, 4, 2, 1];
+  // Découpe d'une quantité en caisses : les plus grosses permises d'abord (comme les contrats du jeu).
+  function boxesFor(scu, maxBox = 32) {
+    let left = Math.ceil(Number(scu) - 1e-9); const out = [];
+    for (const b of BOX_SIZES) { if (b > maxBox) continue; while (left >= b) { out.push(b); left -= b; } }
+    return out;
+  }
+  // Rangement des caisses dans les grilles, caisse entière par caisse entière.
+  // hold : contenu de la soute du fond vers la porte (loadPlan), chaque lot avec box = taille max de ses caisses ;
+  // grids : [[largeur, hauteur, longueur, caisse max acceptée], …], dans l'ordre de remplissage.
+  // Chaque caisse va à la première place libre (du fond z = longueur-1 vers la porte z = 0, de bas en haut, de gauche à
+  // droite) d'une grille qui accepte sa taille, couchée dans un sens ou dans l'autre. Les caisses d'un même lot sont
+  // posées à la suite : elles restent groupées. Une caisse ne chevauche jamais deux grilles.
+  // Renvoie { boxes: [{ grid, x, y, z, w, h, l, size, mission, to, item }], placed (SCU), overflow (SCU), unknown (lots) }.
   function packHold(hold, grids) {
-    const order = grids.map((g, i) => ({ g, i })).sort((a, b) => b.g[0] * b.g[1] * b.g[2] - a.g[0] * a.g[1] * a.g[2] || a.i - b.i);
-    const slots = [];
-    for (const { g: [w, h, l], i } of order) for (let z = l - 1; z >= 0; z--) for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) slots.push({ grid: i, x, y, z });
-    const boxes = []; let k = 0, overflow = 0, unknown = 0;
+    const occ = grids.map(([w, h, l]) => new Uint8Array(w * h * l));
+    const free = (gi, x, y, z, bw, bh, bl) => {
+      const [w, h, l] = grids[gi];
+      if (x + bw > w || y + bh > h || z - bl + 1 < 0) return false;
+      for (let i = 0; i < bw; i++) for (let j = 0; j < bh; j++) for (let k = 0; k < bl; k++) if (occ[gi][((z - k) * h + (y + j)) * w + x + i]) return false;
+      // Pas de caisse en l'air : posée au sol ou sur une autre caisse.
+      if (y > 0) for (let i = 0; i < bw; i++) for (let k = 0; k < bl; k++) if (!occ[gi][((z - k) * h + (y - 1)) * w + x + i]) return false;
+      return true;
+    };
+    const boxes = []; let placed = 0, overflow = 0, unknown = 0;
     for (const c of hold) {
       if (c.unknown) { unknown++; continue; }
-      const n = Math.ceil(Number(c.scu) - 1e-9);
-      for (let j = 0; j < n; j++) {
-        if (k >= slots.length) { overflow++; continue; }
-        boxes.push({ ...slots[k++], mission: c.mission, to: c.to, item: c.item || "" });
+      const max = Math.min(32, Number(c.box) > 0 ? Number(c.box) : 32);
+      // Une caisse trop grosse pour toutes les grilles est découpée à la taille que les grilles acceptent.
+      const fit = Math.max(1, ...grids.map(g => Math.min(max, g[3] || 32)).filter(v => v > 0));
+      for (const size of boxesFor(c.scu, Math.min(max, fit))) {
+        const [bw0, bh, bl0] = BOX[size];
+        let done = false;
+        for (let gi = 0; gi < grids.length && !done; gi++) {
+          const [w, h, l, gmax] = grids[gi];
+          if (size > (gmax || 32)) continue;
+          for (let z = l - 1; z >= 0 && !done; z--) for (let y = 0; y < h && !done; y++) for (let x = 0; x < w && !done; x++)
+            for (const [bw, bl] of bw0 === bl0 ? [[bw0, bl0]] : [[bw0, bl0], [bl0, bw0]]) {
+              if (!free(gi, x, y, z, bw, bh, bl)) continue;
+              for (let i = 0; i < bw; i++) for (let j = 0; j < bh; j++) for (let k = 0; k < bl; k++) occ[gi][((z - k) * h + (y + j)) * w + x + i] = 1;
+              boxes.push({ grid: gi, x, y, z: z - bl + 1, w: bw, h: bh, l: bl, size, mission: c.mission, to: c.to, item: c.item || "" });
+              placed += size; done = true; break;
+            }
+        }
+        if (!done) overflow += size;
       }
     }
-    return { boxes, placed: boxes.length, overflow, unknown };
+    return { boxes, placed, overflow, unknown };
   }
 
-  root.RouteLogic = { packHold, loadPlan, plan, placeInfo, hop, resolvePlace, parseContract, parseContractList };
+  root.RouteLogic = { boxesFor, packHold, loadPlan, plan, placeInfo, hop, resolvePlace, parseContract, parseContractList };
 })(typeof globalThis !== "undefined" ? globalThis : window);

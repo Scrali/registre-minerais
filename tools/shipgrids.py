@@ -57,11 +57,11 @@ for f in sorted(glob.glob('ports/*.json')):
   mounted=[]
   def walk(p):
     e=p.get('equipped_item') or {}; cg=e.get('cargo_grid') if isinstance(e,dict) else None
-    if cg and cg.get('scu'): mounted.append((p.get('name','').replace('hardpoint_',''), [round(cg[k]/1.25) for k in ('width','height','length')]))
+    if cg and cg.get('scu'): mounted.append((p.get('name','').replace('hardpoint_',''), [round(cg[k]/1.25) for k in ('width','height','length')]+[int(cg.get('max_scu_box') or 32)]))
     for c in p.get('ports') or []: walk(c)
   for p in d.get('ports') or []: walk(p)
-  raw=[[round(x[k]/1.25) for k in ('width','height','length')] for x in g]
-  vol=lambda gg: sum(a*b*c for a,b,c in gg)
+  raw=[[round(x[k]/1.25) for k in ('width','height','length')]+[int(x.get('max_scu_box') or 32)] for x in g]
+  vol=lambda gg: sum(q[0]*q[1]*q[2] for q in gg)
   if mounted and vol([m[1] for m in mounted])==vol(raw):
     grids=[m[1] for m in mounted]; names=[m[0] for m in mounted]
   else:
@@ -92,6 +92,6 @@ for f in sorted(glob.glob('ports/*.json')):
 ships=sorted(best.values(),key=lambda s:(s['cap'],s['n']))
 for s in ships:
   if 'p' in s and s['cap']>=40: print(s['n'], s['cap'], [(g, p) for g,p in zip(s['g'],s['p'])])
-js="// Grilles de soute des vaisseaux (API Star Citizen Wiki, api.star-citizen.wiki/api/v2/vehicles, relevé du %s).\n// g : grilles [largeur, hauteur, longueur] en cases de 1 SCU (cube de 1,25 m) ; cap : capacité annoncée (SCU).\n// p (quand les noms des emplacements le permettent) : [x, z, nom, casier?] de chaque grille, l'avant du vaisseau vers z = 0.\n// Fichier généré : à refaire après une grosse mise à jour du jeu.\nwindow.SHIP_GRIDS = %s;\n"%(datetime.date.today().isoformat(), json.dumps(ships,ensure_ascii=False,separators=(',',':')))
+js="// Grilles de soute des vaisseaux (API Star Citizen Wiki, api.star-citizen.wiki/api/v2/vehicles, relevé du %s).\n// g : grilles [largeur, hauteur, longueur, plus grande caisse acceptée en SCU] en cases de 1 SCU (cube de 1,25 m) ; cap : capacité (SCU).\n// p (quand les noms des emplacements le permettent) : [x, z, nom, casier?] de chaque grille, l'avant du vaisseau vers z = 0.\n// Fichier généré : à refaire après une grosse mise à jour du jeu.\nwindow.SHIP_GRIDS = %s;\n"%(datetime.date.today().isoformat(), json.dumps(ships,ensure_ascii=False,separators=(',',':')))
 open(OUT,'w').write(js)
 print(len(ships),'placés',sum('p' in s for s in ships))
