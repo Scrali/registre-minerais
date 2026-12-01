@@ -114,3 +114,45 @@ test("Plan de fabrication : lots exacts à retirer, plus faible qualité suffisa
   // Stock insuffisant : aucun plan.
   assert.equal(craftPlan(quik, stocks, map, { crafts: 99 }).ok, false);
 });
+
+test("Mélange des qualités : moyenne pondérée par la quantité au moins égale à la qualité visée", () => {
+  const { craftPlan, pick } = globalThis.BlueprintLogic;
+  const one = [ing(0, IRON, "Iron", 1, "SCU", 0)];
+  const at = q => one.map(i => ({ ...i, min_quality: q }));
+  // 0,5 Q800 + 0,5 Q600 = Q700 : sans mélange il manque 0,5 SCU de Q700+, avec mélange c'est réalisable.
+  const stocks = [st("R-iron", "800", 0.5), st("R-iron", "600", 0.5)];
+  assert.equal(compare(at(700), stocks, map).craftable, false);
+  const r = compare(at(700), stocks, map, { mix: true });
+  assert.equal(r.craftable, true);
+  assert.equal(r.slots[0].options[0].avg_quality, 700);
+  assert.equal(r.slots[0].options[0].mixed, true);
+  assert.equal(compare(at(701), stocks, map, { mix: true }).craftable, false, "moyenne 700 < 701");
+  // On ajoute d'abord ce qui est le plus proche de la qualité visée ; jamais de qualité inconnue.
+  const p = pick([{ q: 900, avail: 100 }, { q: 650, avail: 100 }, { q: 100, avail: 100 }, { q: null, avail: 100 }], 300, 700, true);
+  // 100 de Q900 : crédit 20 000 ; 100 de Q650 en coûtent 5 000, puis 25 de Q100 les 15 000 restants.
+  assert.equal(p.got, 225);
+  assert.deepEqual(p.takes.map(x => [x.lot.q, x.t]), [[900, 100], [650, 100], [100, 25]]);
+  assert.equal(p.avg, 700);
+  // Plan : lots exacts, moyenne respectée, le meilleur lot n'est utilisé que pour compenser.
+  const plan = craftPlan(at(700), [...stocks.map(s => ({ ...s, location_id: "L1" })), { ...st("R-iron", "300", 2), location_id: "L1" }], map, { mix: true });
+  assert.equal(plan.ok, true);
+  const tot = plan.lines.reduce((a, l) => a + l.quantity, 0), avg = plan.lines.reduce((a, l) => a + l.quantity * +l.quality_key, 0) / tot;
+  assert.equal(Math.round(tot * 1e6), 1e6); assert.ok(avg >= 700 - 1e-6, `moyenne ${avg}`);
+  assert.equal(compare(at(700), stocks, map, { mix: true, crafts: 2 }).craftable, false);
+  assert.equal(maxCrafts(at(700), stocks, map, { mix: true }), 1);
+});
+
+test("Import d'une liste de blueprints : noms rapprochés du catalogue, ambigus et inconnus jamais devinés", () => {
+  const { matchBlueprintNames } = globalThis.BlueprintLogic;
+  const list = [{ id: 1, output_name: "Karna Rifle", key: "bp_karna_rifle" }, { id: 2, output_name: "P4-AR Rifle", key: "bp_p4ar" },
+                { id: 3, output_name: "Arclight Pistol", key: "bp_arclight" }, { id: 4, output_name: "FS-9 LMG", key: "bp_fs9" },
+                { id: 5, output_name: "FS-9 LMG Black", key: "bp_fs9_black" },
+                { id: 6, output_name: "9-Series Longsword Cannon", key: "bp_9s" }, { id: 7, output_name: "<= PLACEHOLDER =>", key: "bp_ph" }];
+  const r = matchBlueprintNames("- karna rifle\n2. p4 ar rifle x2\nArclight Pistoi\nRifle Karna\nFS-9 LMG\nFS 9 LMG Blak\nBidule inconnu\n\n", list);
+  assert.deepEqual(r.found.map(f => [f.id, f.exact]), [[1, true], [2, true], [3, false], [4, true], [5, false]]);
+  assert.deepEqual(r.unknown, ["Bidule inconnu"]);
+  assert.deepEqual(matchBlueprintNames("Karna Rifle;Arclight Pistol", list).found.map(f => f.id), [1, 3]);
+  const n = matchBlueprintNames("9-Series Longsword Cannon\n3) Karna Rifle\nPLACEHOLDER", list);
+  assert.deepEqual(n.found.map(f => [f.id, f.exact]), [[6, true], [1, true]]);
+  assert.deepEqual(n.unknown, ["PLACEHOLDER"]);
+});

@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
-<link rel="stylesheet" href="style.css?v=78">
+<link rel="stylesheet" href="style.css?v=79">
 </head>
 <body>
 
@@ -473,6 +473,19 @@
       </div>
       <div class="panel-b muted" id="bpScope" style="font-size:13px"></div>
       <div class="panel-b mvpreview" id="bpTodo" hidden></div>
+      <details class="panel-b" id="bpImport">
+        <summary><strong>Importer mes blueprints</strong> <span class="muted" style="font-size:13px">(liste de noms ou captures de l'écran des blueprints du jeu)</span></summary>
+        <p class="muted" style="font-size:13px">Colle tes noms de blueprints, un par ligne (copiés d'un tableur, d'un autre site ou d'un message Discord), ou lis des captures de la liste du jeu. Le site retrouve chaque nom dans le catalogue ; tu vérifies l'aperçu avant de les déclarer comme possédés.</p>
+        <textarea id="bpImpText" rows="6" style="width:100%" placeholder="Karna Rifle&#10;P4-AR Rifle&#10;Arclight Pistol"></textarea>
+        <div class="row" style="flex-wrap:wrap;gap:8px;align-items:center">
+          <button type="button" id="bpImpGo">Analyser la liste</button>
+          <button type="button" id="bpImpShots">Lire des captures</button>
+          <input type="file" id="bpImpFiles" accept="image/*" multiple hidden>
+          <span class="muted" style="font-size:13px">ou colle une capture avec Ctrl+V dans cet onglet.</span>
+        </div>
+        <div id="bpImpMsg" class="muted" style="font-size:13px"></div>
+        <div id="bpImpOut"></div>
+      </details>
       <div class="scroll">
         <table>
           <thead><tr><th>Objet</th><th>Type</th><th>Ingrédients</th><th>Stocks</th><th>Possédé par</th></tr></thead>
@@ -501,6 +514,7 @@
         <input type="range" id="bpQrange" min="0" max="1000" step="1" value="0" aria-label="Qualité visée (curseur)">
         <input type="number" id="bpQall" min="0" max="1000" step="1" placeholder="minimum" class="qin">
         <button type="button" class="linkbtn" id="bpQreset">Revenir au minimum de la recette</button>
+        <label class="perm" title="Comme dans le jeu : plusieurs lots dans un même emplacement donnent la moyenne de leurs qualités, pondérée par la quantité"><input type="checkbox" id="bpMix"> Mélanger les qualités (moyenne)</label>
       </div>
       <div class="panel-b" id="bpVerdict"></div>
       <div class="panel-b bpcraft" id="bpCraftBox">
@@ -737,11 +751,11 @@
 </dialog>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
-<script src="config.js?v=78"></script>
-<script src="scanlogic.js?v=78"></script>
-<script src="blueprintlogic.js?v=78"></script>
-<script src="ocrlogic.js?v=78"></script>
-<script src="routelogic.js?v=78"></script>
-<script src="app.js?v=78"></script>
+<script src="config.js?v=79"></script>
+<script src="scanlogic.js?v=79"></script>
+<script src="blueprintlogic.js?v=79"></script>
+<script src="ocrlogic.js?v=79"></script>
+<script src="routelogic.js?v=79"></script>
+<script src="app.js?v=79"></script>
 </body>
 </html>

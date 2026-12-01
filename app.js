@@ -3061,17 +3061,17 @@ function myStocks() { const me = st.me && st.me.id; return st.stocks.filter(s =>
 function renderCraftBox(b, wanted, tier, crafts) {
   const btn = $("#bpCraft"), hint = $("#bpCraftHint");
   btn.textContent = `J'ai fabriqué ×${crafts}`;
-  if (bp.craftFor !== `${b.id}|${tier}|${crafts}|${JSON.stringify(bp.target)}|${$("#bpQall").value}`) { $("#bpCraftPreview").hidden = true; bp.craftPlan = null; }
-  const plan = wanted.length ? BlueprintLogic.craftPlan(wanted, myStocks(), bp.map, { tier, crafts }) : { ok: false, verdict: {} };
+  if (bp.craftFor !== `${b.id}|${tier}|${crafts}|${JSON.stringify(bp.target)}|${$("#bpQall").value}|${bpMix()}`) { $("#bpCraftPreview").hidden = true; bp.craftPlan = null; }
+  const plan = wanted.length ? BlueprintLogic.craftPlan(wanted, myStocks(), bp.map, { tier, crafts, mix: bpMix() }) : { ok: false, verdict: {} };
   btn.disabled = !plan.ok;
   hint.textContent = plan.ok ? "retire de tes stocks les lots utilisés (aperçu avant de confirmer)"
     : !wanted.length ? "" : plan.verdict.craftable === null ? "impossible : certaines matières ne sont pas reliées au registre"
     : "impossible avec tes propres stocks (les stocks des autres membres ne sont jamais retirés)";
-  bp.craftCalc = { b, wanted, tier, crafts, key: `${b.id}|${tier}|${crafts}|${JSON.stringify(bp.target)}|${$("#bpQall").value}` };
+  bp.craftCalc = { b, wanted, tier, crafts, key: `${b.id}|${tier}|${crafts}|${JSON.stringify(bp.target)}|${$("#bpQall").value}|${bpMix()}` };
 }
 $("#bpCraft").addEventListener("click", async () => {
   const c = bp.craftCalc; if (!c) return;
-  const plan = BlueprintLogic.craftPlan(c.wanted, myStocks(), bp.map, { tier: c.tier, crafts: c.crafts });
+  const plan = BlueprintLogic.craftPlan(c.wanted, myStocks(), bp.map, { tier: c.tier, crafts: c.crafts, mix: bpMix() });
   if (!plan.ok) return;
   const box = $("#bpCraftPreview"); box.hidden = false; box.innerHTML = '<p class="muted">Calcul de l\'aperçu…</p>';
   try {
@@ -3117,8 +3117,8 @@ function renderBpDetail() {
   const qAll = $("#bpQall").value === "" ? null : Math.max(0, Math.min(1000, Math.round(num($("#bpQall").value))));
   const target = key => bp.target[key] != null ? bp.target[key] : qAll;
   const wanted = ings.map(i => { const t = target(i.slot_key); return t == null || i.min_quality == null ? i : { ...i, min_quality: Math.max(i.min_quality, t) }; });
-  const v = BlueprintLogic.compare(wanted, bpStocks(), bp.map, { tier, crafts });
-  const max = v.craftable === null ? null : BlueprintLogic.maxCrafts(wanted, bpStocks(), bp.map, { tier });
+  const v = BlueprintLogic.compare(wanted, bpStocks(), bp.map, { tier, crafts, mix: bpMix() });
+  const max = v.craftable === null ? null : BlueprintLogic.maxCrafts(wanted, bpStocks(), bp.map, { tier, mix: bpMix() });
   renderCraftBox(b, wanted, tier, crafts);
   $("#bpTitle").textContent = b.output_name || b.key;
   $("#bpMeta").innerHTML = `${esc(b.output_type_label || "")}${b.craft_time_seconds ? " · fabrication " + esc(craftTxt(b.craft_time_seconds)) : ""} · version ${esc(b.game_version || "?")} · <span class="num">${esc(b.key)}</span>${b.web_url ? ` · <a href="${esc(b.web_url)}" target="_blank" rel="noopener">fiche</a>` : ""}`;
@@ -3137,6 +3137,7 @@ function renderBpDetail() {
     const reg = o.resource_id ? esc(resName(o.resource_id)) + ((resOf(o.resource_id) || {}).name_en ? ` <span class="muted" lang="en">(${esc(resOf(o.resource_id).name_en)})</span>` : "") + stockQualities(o, k === 0 ? s.slot_key : null) : mapRow && mapRow.status === "suggested" && mapRow.resource_id
       ? `<span class="bpunk">À valider : ${esc(resName(mapRow.resource_id))}</span>${isAdmin() ? ` <button type="button" class="linkbtn" data-okmap="${esc(o.api_uuid)}" data-res="${esc(mapRow.resource_id)}">Valider</button>` : ""}`
       : `<span class="muted">Aucune</span>${isAdmin() ? ' <button type="button" class="linkbtn" data-gomap>Choisir…</button>' : ""}`;
+    const mixTag = o.mixed && o.avg_quality != null ? ` <span class="tag" title="Lots de qualités différentes mélangés : qualité obtenue = moyenne pondérée par la quantité">mélange ≈ Q${Math.floor(o.avg_quality)}</span>` : "";
     const st_ = o.status === "alternative" ? '<span class="muted">alternative</span>' : o.status === "ok" ? '<span class="bpok">0</span>'
       : o.status === "short" ? `<span class="bpshort">${fmt(o.missing)}</span>` : o.status === "no_quantity" ? '<span class="bpunk">quantité inconnue</span>' : '<span class="bpunk">?</span>';
     const avail = o.resource_id ? `${fmt(o.available_ok)}${o.available !== o.available_ok ? ` <span class="muted" title="Dont sous la qualité minimale ou de qualité inconnue">(${fmt(o.available)} au total${o.unknown_quality ? ", " + fmt(o.unknown_quality) + " de qualité inconnue" : ""})</span>` : ""}` : "";
@@ -3147,7 +3148,7 @@ function renderBpDetail() {
       <td class="num">${(ings.find(i => i.slot_key === s.slot_key && i.option_index === o.option_index) || {}).min_quality ?? "non fournie"}</td>
       <td class="num">${k === 0 ? `<input type="number" class="qin" min="0" max="1000" step="1" data-tq="${esc(s.slot_key)}" value="${bp.target[s.slot_key] ?? ""}" placeholder="${qAll ?? apiMin(s.slot_key)}" aria-label="Qualité visée pour ${esc(s.slot_name || s.slot_key)}">` : ""}</td>
       <td class="bpeff">${k === 0 ? effTxt(effAt(s.slot_key, target(s.slot_key) ?? apiMin(s.slot_key))) || '<span class="muted">aucun</span>' : ""}</td>
-      <td>${reg}</td><td class="num">${avail}</td><td class="num">${st_}</td></tr>`;
+      <td>${reg}</td><td class="num">${avail}${mixTag}</td><td class="num">${st_}</td></tr>`;
   }).join("")).join("");
   // Résumé des effets par propriété (estimation : produit des effets de chaque pièce).
   const props = new Map();
@@ -3165,6 +3166,7 @@ function renderBpDetail() {
   $("#bpNotes").textContent = "Qualité visée : le stock n'est compté qu'à partir de cette qualité, et l'effet affiché est celui de l'API à cette qualité (interpolation linéaire, ou par segments quand l'API les donne). "
     + "Quand plusieurs pièces touchent la même propriété, l'effet total est estimé en multipliant leurs effets. "
     + "Disponible : quantité de qualité suffisante dans les stocks comparés (cSCU convertis en SCU : 100 cSCU = 1 SCU ; les objets ne sont jamais convertis). "
+    + (bpMix() ? "Mélange activé : comme dans le jeu, plusieurs lots dans un même emplacement donnent la moyenne de leurs qualités pondérée par la quantité ; des lots sous la qualité visée sont ajoutés tant que la moyenne reste au niveau visé (jamais de qualité inconnue). " : "")
     + "Une qualité inconnue ne compte que si aucune qualité minimale n'est demandée. Un même lot n'est jamais compté pour deux emplacements. Ce calcul ne retire rien des stocks.";
 }
 function renderBpAdmin() {
@@ -3228,6 +3230,71 @@ $("#bpIngBody").addEventListener("change", e => {
   renderBpDetail();
 });
 ["#bpCrafts", "#bpTier"].forEach(s => $(s).addEventListener("input", renderBpDetail));
+// Import d'une liste de blueprints : aperçu (trouvés, déjà déclarés, inconnus), puis déclaration des cases cochées.
+const bpImp = { found: [], unknown: [] };
+function bpImpAnalyse() {
+  const r = BlueprintLogic.matchBlueprintNames($("#bpImpText").value, bp.list.filter(b => !b.missing_since));
+  Object.assign(bpImp, r); renderBpImport();
+}
+function renderBpImport() {
+  const me = st.me && st.me.id, mine = id => bp.owned.some(o => o.blueprint_id === id && o.user_id === me);
+  const todo = bpImp.found.filter(f => !mine(f.id));
+  $("#bpImpOut").innerHTML = !bpImp.found.length && !bpImp.unknown.length ? "" : `
+    ${bpImp.found.length ? `<table><thead><tr><th></th><th>Ligne lue</th><th>Blueprint du catalogue</th><th></th></tr></thead><tbody>${bpImp.found.map(f => `<tr>
+      <td><input type="checkbox" data-impid="${f.id}" ${mine(f.id) ? "disabled" : "checked"} aria-label="Déclarer ${esc(f.name)}"></td>
+      <td>${esc(f.line)}</td><td><strong>${esc(f.name)}</strong></td>
+      <td>${mine(f.id) ? '<span class="tag">déjà déclaré</span>' : f.exact ? '<span class="tag">Sûr</span>' : '<span class="tag warn">À vérifier</span>'}</td></tr>`).join("")}</tbody></table>` : ""}
+    ${bpImp.unknown.length ? `<p class="muted" style="font-size:13px">Non trouvés dans le catalogue (${bpImp.unknown.length}) : ${bpImp.unknown.map(esc).join(" · ")}. Corrige-les dans la liste puis analyse de nouveau, ou coche-les à la main dans le catalogue.</p>` : ""}
+    ${todo.length ? `<button type="button" class="primary" id="bpImpSave">Déclarer les blueprints cochés</button>` : bpImp.found.length ? '<p class="muted">Tout est déjà déclaré.</p>' : ""}`;
+}
+async function bpImpSave() {
+  const ids = [...document.querySelectorAll("#bpImpOut [data-impid]:checked:not(:disabled)")].map(c => Number(c.dataset.impid));
+  if (!ids.length) return;
+  $("#bpImpSave").disabled = true;
+  let ok = 0; const errs = [];
+  // Par petits paquets : chaque déclaration est indépendante (une erreur n'empêche pas les autres).
+  for (let i = 0; i < ids.length; i += 5) {
+    $("#bpImpMsg").textContent = `Déclaration ${Math.min(i + 5, ids.length)} / ${ids.length}…`;
+    await Promise.all(ids.slice(i, i + 5).map(id => rpc("set_member_blueprint", { p_blueprint: id, p_owned: true, p_note: "", p_owner: null })
+      .then(() => ok++, err => errs.push(errText(err)))));
+  }
+  await loadBlueprints();
+  $("#bpImpMsg").textContent = `${ok} blueprint${ok > 1 ? "s déclarés" : " déclaré"}${errs.length ? ` · ${errs.length} erreur(s) : ${errs[0]}` : ""}.`;
+  renderBpImport();
+}
+// Capture de l'écran des blueprints : le texte lu est ajouté à la liste, puis analysé.
+async function bpImpReadFiles(files) {
+  const imgs = [...files].filter(f => /^image\//.test(f.type)); if (!imgs.length) return;
+  $("#bpImport").open = true;
+  const w = await ocrWorker();
+  await w.setParameters({ tessedit_pageseg_mode: "3", tessedit_char_whitelist: "" });
+  for (const [i, f] of imgs.entries()) {
+    $("#bpImpMsg").textContent = `Lecture de la capture ${i + 1} / ${imgs.length}…`;
+    const bmp = await createImageBitmap(f);
+    try {
+      const k = Math.max(0.7, Math.min(3, 3000 / Math.max(bmp.width, bmp.height)));
+      const text = (await w.recognize(ocrCanvas(bmp, { x: 0, y: 0, w: bmp.width, h: bmp.height }, k))).data.text;
+      $("#bpImpText").value = ($("#bpImpText").value.trim() + "\n" + text).trim();
+    } catch (err) { console.warn(err); } finally { bmp.close && bmp.close(); }
+  }
+  bpImpAnalyse();
+  // Une capture contient aussi des titres et des boutons : seules les lignes reconnues comptent.
+  $("#bpImpMsg").textContent = `${bpImp.found.length} blueprint${bpImp.found.length > 1 ? "s reconnus" : " reconnu"} sur les captures. Les autres lignes (titres, boutons) sont ignorées : vérifie l'aperçu.`;
+  bpImp.unknown = [];
+  renderBpImport();
+}
+$("#bpImpGo").addEventListener("click", () => { $("#bpImpMsg").textContent = ""; bpImpAnalyse(); });
+$("#bpImpShots").addEventListener("click", () => $("#bpImpFiles").click());
+$("#bpImpFiles").addEventListener("change", e => { bpImpReadFiles(e.target.files).catch(err => { $("#bpImpMsg").textContent = errText(err); }); e.target.value = ""; });
+$("#bpImpOut").addEventListener("click", e => { if (e.target.id === "bpImpSave") bpImpSave(); });
+document.addEventListener("paste", e => {
+  if ($("#bpView").hidden || /^(TEXTAREA|INPUT)$/.test((e.target && e.target.tagName) || "")) return;
+  const files = [...(e.clipboardData && e.clipboardData.files || [])]; if (files.length) { e.preventDefault(); bpImpReadFiles(files).catch(err => { $("#bpImpMsg").textContent = errText(err); }); }
+});
+// Mélange des qualités : réglage gardé sur cet appareil.
+function bpMix() { return !!($("#bpMix") && $("#bpMix").checked); }
+try { $("#bpMix").checked = localStorage.getItem("registre.bpMix") === "1"; } catch {}
+$("#bpMix").addEventListener("change", () => { try { localStorage.setItem("registre.bpMix", bpMix() ? "1" : "0"); } catch {} renderBpDetail(); });
 $("#bpMine").addEventListener("change", async () => {
   const b = bp.list.find(x => x.id === bp.open); if (!b) return;
   $("#bpMine").disabled = true;
