@@ -3629,7 +3629,7 @@ $("#rtBody").addEventListener("click", e => { const b = e.target.closest("[data-
 $("#rtCap").addEventListener("input", e => { rt.cap = e.target.value; rtSave(); });
 $("#rtStart").addEventListener("input", e => { rt.start = e.target.value; rtSave(); });
 $("#rtAdd").addEventListener("click", () => { rt.missions.push({ id: ++rtSeq, from: "", to: "", item: "", scu: "" }); rtSave(); renderRoute(); });
-$("#rtClear").addEventListener("click", () => { rt.missions = []; rtSeq = 0; rtSave(); renderRoute(); $("#rtOut").innerHTML = ""; });
+$("#rtClear").addEventListener("click", () => { rt.missions = []; rt.sigs = []; rtSeq = 0; rtSave(); renderRoute(); $("#rtOut").innerHTML = ""; });
 $("#rtGo").addEventListener("click", () => {
   const ms = rt.missions.filter(m => m.from || m.to || m.scu);
   const r = RouteLogic.plan(ms, { capacity: num(rt.cap), start: rt.start.trim(), places: GAME_PLACES });
@@ -3677,17 +3677,23 @@ async function readContractShot(file) {
 }
 async function rtReadFiles(files) {
   const imgs = [...files].filter(f => /^image\//.test(f.type)); if (!imgs.length) return;
-  let added = 0, empty = 0;
+  let added = 0, empty = 0, again = 0;
+  if (!Array.isArray(rt.sigs)) rt.sigs = [];
   for (const [i, f] of imgs.entries()) {
     $("#rtMsg").textContent = `Lecture de la capture ${i + 1} / ${imgs.length}…`;
     let ms = [];
     try { ms = await readContractShot(f); } catch (err) { console.warn(err); }
     if (!ms.length) { empty++; continue; }
+    // Liste des contrats : deux contrats au même trajet et de même taille sont deux contrats différents (ils sont tous
+    // gardés). Seule une capture déjà lue (même suite de contrats) n'ajoute rien une seconde fois.
+    const listed = ms.filter(m => m.scu == null), sig = listed.map(m => `${norm(m.from)}>${norm(m.to)}:${m.size}`).join(";");
+    if (listed.length && rt.sigs.includes(sig)) { again++; ms = ms.filter(m => m.scu != null); }
+    else if (listed.length) rt.sigs = [...rt.sigs, sig].slice(-30);
     for (const m of ms) {
       const known = m.scu != null, sameWay = x => norm(x.from) === norm(m.from) && norm(x.to) === norm(m.to);
       const item = known ? m.item + (m.also && m.also.length ? ` (aussi à collecter : ${m.also.join(", ")})` : "") : `Transport ${m.size} (SCU inconnus)`;
       // Déjà présente ; ou même trajet lu sur la liste (SCU inconnus) puis sur le détail (SCU connus) : la ligne est complétée.
-      if (rt.missions.some(x => sameWay(x) && norm(x.item) === norm(known ? m.item : item) && (!known || num(x.scu) === m.scu))) continue;
+      if (known && rt.missions.some(x => sameWay(x) && norm(x.item) === norm(m.item) && num(x.scu) === m.scu)) continue;
       const vague = known && rt.missions.find(x => sameWay(x) && !num(x.scu));
       const target = vague || rt.missions.find(x => !x.from && !x.to && !x.scu);
       const row = { id: target ? target.id : ++rtSeq, from: m.from, to: m.to, item, scu: known ? String(m.scu) : "" };
@@ -3696,7 +3702,7 @@ async function rtReadFiles(files) {
     }
   }
   rtSave(); renderRoute();
-  $("#rtMsg").textContent = `${added} mission${added > 1 ? "s ajoutées" : " ajoutée"}${empty ? ` · ${empty} capture${empty > 1 ? "s" : ""} sans objectif lisible (ouvre le détail du contrat avant la capture)` : ""}. Vérifie les lieux et les SCU, puis calcule l'itinéraire.`;
+  $("#rtMsg").textContent = `${added} mission${added > 1 ? "s ajoutées" : " ajoutée"}${again ? ` · ${again} capture${again > 1 ? "s" : ""} déjà lue${again > 1 ? "s" : ""} (rien ajouté)` : ""}${empty ? ` · ${empty} capture${empty > 1 ? "s" : ""} sans objectif lisible (ouvre le détail du contrat avant la capture)` : ""}. Vérifie les lieux et les SCU (si deux captures se chevauchent, retire les contrats en double), puis calcule l'itinéraire.`;
 }
 $("#rtShots").addEventListener("click", () => $("#rtFiles").click());
 $("#rtFiles").addEventListener("change", e => { rtReadFiles(e.target.files); e.target.value = ""; });

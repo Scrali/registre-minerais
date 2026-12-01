@@ -119,12 +119,15 @@
   }
 
   // Liste des contrats acceptés (colonne de gauche) : « ARC-L2 STATION LIVELY PATHWAY -> BAIJINI POINT, STATION
-  // SERAPHIM - [BP] RECRUE - TRANSPORT PETIT … ». Pas de SCU dans la liste : missions à taille inconnue (scu null).
+  // SERAPHIM - [BP] JUNIOR - TRANSPORT PETIT … ». Pas de SCU dans la liste : missions à taille inconnue (scu null).
   function parseContractList(text, places = []) {
-    const t = String(text || "").replace(/→/g, "->").replace(/-\s*>/g, " -> ").replace(/\s+/g, " ")
+    // Colonne de droite lue dans la même ligne (« 59k », « 2h 1m », « z4k ») : retirée avant l'analyse.
+    const t = String(text || "").replace(/→/g, "->").replace(/-\s*>/g, " -> ")
+      .replace(/(^|\s)[a-z]?\d{1,3}(?:[.,]\d)?\s?k(?=\s|$)/gm, " ").replace(/(^|\s)\d{1,2}\s?h\s?\d{1,2}\s?m(?=\s|$)/gm, " ")
+      .replace(/\s+/g, " ")
       .replace(/ENTREPRENE\S*\s+IN\S*\s+D\S*\s+COVALE\S*/gi, " | ").replace(/TRANSPORT\s*-\s*INTRASTELLAIRE/gi, " | ");
     const out = [];
-    for (const m of t.matchAll(/([A-Z0-9][^|>]*?)\s*->\s*([^|]+?)\s+-\s+(?:\[?BP\]?\s*)?(?:RECRUE\s*-\s*)?TRANSPORT\s+(TR[EÈÉ]S\s+PETIT|PETIT|MOYEN|GRAND|TR[EÈÉ]S\s+GRAND)/gi)) {
+    for (const m of t.matchAll(/([A-Z0-9][^|>]*?)\s*->\s*([^|]+?)\s+-\s+(?:\[?BP\]?\s*)?(?:[A-ZÀ-Ü][A-ZÀ-Üa-zé]{2,14}\s*[-–]\s*)?TRANSPORT\s+(TR[EÈÉ]S\s+PETIT|PETIT|MOYEN|GRAND|TR[EÈÉ]S\s+GRAND)/gi)) {
       const list = x => x.split(",").map(v => v.replace(/^[^A-Z0-9]+/i, "").trim()).filter(v => v.length >= 3).map(v => resolvePlace(v, places));
       const size = m[3].toLowerCase().replace(/\s+/g, " ").replace(/^tr[eèé]s/, "très");
       // Départ : ce qui suit le dernier bout de texte d'une autre ligne (titre de catégorie, fin du contrat précédent).

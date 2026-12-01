@@ -84,3 +84,17 @@ test("Liste des contrats acceptés : départ, arrivées multiples, taille ; SCU 
   assert.ok(p.stops.flatMap(s => s.actions).every(a => a.unknown && a.scu === 0));
   assert.equal(p.stops.filter(s => s.actions.some(a => a.type === "unload")).length, 2, "Baijini Point puis Seraphim");
 });
+
+test("Liste des contrats : rang JUNIOR, colonne des gains mêlée au texte, plusieurs départs", () => {
+  const { parseContractList } = globalThis.RouteLogic;
+  const L = [["ARC-L1 Wide Forest Station", "Stanton · Lagrange"], ["ARC-L2 Lively Pathway Station", "Stanton · Lagrange"],
+             ["Baijini Point", "Stanton · ArcCorp"], ["Port Tressler", "Stanton · microTech"], ["Seraphim Station", "Stanton · Crusader"],
+             ["Everus Harbor", "Stanton · Hurston"]];
+  // Lecture réelle d'une capture de la liste (gains et durées lus sur la même ligne que le contrat).
+  const txt = `ARC-L2 STATION LIVELY PATHWAY ->\n\nPORT TRESSLER - JUNIOR - 59k\nTRANSPORT MOYEN DIRECT 2h 1m\n20) |\n\nENTREPRENEURS INDEPENDANTS DE COVALEX\n\nARC-L2 STATION LIVELY PATHWAY ->\nSTATION SERAPHIM - JUNIOR - 59k\nTRANSPORT MOYEN DIRECT 1h 57m\n\nENTREPRENEURS INDéPENDANTS DE COVALEX\n\nARC-L2 STATION LIVELY PATHWAY ->\nBAIJINI POINT - RECRUE - 51k\nTRANSPORT MOYEN DIRECT 1h 56m\n\nENTREPRENEURS INDéPENDANTS DE COVALEX\n\nARC-L2 STATION LIVELY PATHWAY,\n\nARC-L1 STATION WIDE FOREST -> z4k\n“ BAIJINI POINT - JUNIOR - TRANSPORT\nPETIT eh em\n\nENTREPRENEURS INDEPENDANTS DE COVALEX\n\nARC-L2 STATION LIVELY PATHWAY ->\nSTATION SERAPHIM, EVERUS HARBOR\n- [BP] JUNIOR - TRANSPORT MOYEN\n50 / 500 / 1000 / 2000 / 4000 / 8000\nEXP\nENTREPRENEURS INDéPENDANTS DE COVALEX`;
+  assert.deepEqual(parseContractList(txt, L).map(m => [m.from, m.to, m.size]), [
+    ["ARC-L2 Lively Pathway Station", "Port Tressler", "moyen"], ["ARC-L2 Lively Pathway Station", "Seraphim Station", "moyen"],
+    ["ARC-L2 Lively Pathway Station", "Baijini Point", "moyen"],
+    ["ARC-L2 Lively Pathway Station", "Baijini Point", "petit"], ["ARC-L1 Wide Forest Station", "Baijini Point", "petit"],
+    ["ARC-L2 Lively Pathway Station", "Seraphim Station", "moyen"], ["ARC-L2 Lively Pathway Station", "Everus Harbor", "moyen"]]);
+});
