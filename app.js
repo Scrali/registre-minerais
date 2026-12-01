@@ -3656,7 +3656,7 @@ function rtGrids() {
 }
 // ---------- Vue 3D de la soute (canevas, projection orthographique, sans bibliothèque) ----------
 // Grilles posées côte à côte, porte vers l'avant (z = 0). Glisser pour tourner, molette ou pincement pour zoomer.
-const hold3d = { yaw: -0.7, pitch: 0.55, zoom: 1, data: null };
+const hold3d = { yaw: -0.7, pitch: 0.55, zoom: 1, data: null, step: null };
 function drawHold3D() {
   const cv = $("#rtHoldCv"), d = hold3d.data; if (!cv || !d) return;
   const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
@@ -3689,7 +3689,7 @@ function drawHold3D() {
   // Faces visibles des caisses, triées de la plus lointaine à la plus proche.
   // Chaque caisse est découpée en cases pour le tri des faces ; seuls ses bords extérieurs sont tracés.
   const vox = [], owner = new Map();
-  d.boxes.forEach((b, id) => { for (let i = 0; i < (b.w || 1); i++) for (let j = 0; j < (b.h || 1); j++) for (let k = 0; k < (b.l || 1); k++) {
+  d.boxes.forEach((b, id) => { if (d.hidden && d.hidden.has(b.mission)) return; for (let i = 0; i < (b.w || 1); i++) for (let j = 0; j < (b.h || 1); j++) for (let k = 0; k < (b.l || 1); k++) {
     const v = { grid: b.grid, x: b.x + i, y: b.y + j, z: b.z + k, to: b.to, mission: b.mission, id }; vox.push(v); owner.set(`${v.grid},${v.x},${v.y},${v.z}`, id); } });
   const occ = owner;
   const FACES = [[[1, 0, 0], [[1, 0, 0], [1, 1, 0], [1, 1, 1], [1, 0, 1]], .78], [[-1, 0, 0], [[0, 0, 0], [0, 0, 1], [0, 1, 1], [0, 1, 0]], .78],
@@ -3707,13 +3707,16 @@ function drawHold3D() {
       const edges = pts.map((p0, n) => { const p1 = pts[(n + 1) % 4], mx = (p0[0] + p1[0]) / 2 - .5, my = (p0[1] + p1[1]) / 2 - .5, mz = (p0[2] + p1[2]) / 2 - .5;
         const dx = nx ? 0 : Math.round(mx * 2), dy = ny ? 0 : Math.round(my * 2), dz = nz ? 0 : Math.round(mz * 2);   // voisin dans le plan de la face
         return owner.get(`${b.grid},${b.x + dx},${b.y + dy},${b.z + dz}`) !== b.id; });
-      polys.push({ q, edges, depth: q.reduce((a, p) => a + p[2], 0) / 4, hue: rtMHue(b.mission), shade });
+      polys.push({ q, edges, depth: q.reduce((a, p) => a + p[2], 0) / 4, hue: rtMHue(b.mission), shade,
+        dim: d.focus != null && b.mission !== d.focus });
     }
   }
   polys.sort((a, b) => b.depth - a.depth);
   for (const p of polys) {
     g.beginPath(); p.q.forEach(([x, y], n) => n ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath();
-    g.fillStyle = `hsl(${p.hue} 62% ${Math.round(28 + 30 * p.shade)}%)`; g.strokeStyle = g.fillStyle; g.lineWidth = .5; g.fill(); g.stroke();
+    // Pas à pas : la mission à charger en couleur vive, ce qui est déjà à bord en gris pâle.
+    g.fillStyle = p.dim ? `hsl(${p.hue} 8% ${Math.round(62 + 18 * p.shade)}%)` : `hsl(${p.hue} 62% ${Math.round(28 + 30 * p.shade)}%)`;
+    g.strokeStyle = g.fillStyle; g.lineWidth = .5; g.fill(); g.stroke();
     g.strokeStyle = "rgba(0,0,0,.55)"; g.lineWidth = 1; g.beginPath();
     p.q.forEach((a, n) => { if (!p.edges[n]) return; const b = p.q[(n + 1) % 4]; g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); });
     g.stroke();
@@ -3743,7 +3746,13 @@ function renderHold3D() {
     for (const q of objs) { if (ox > 0 && ox + q.w > rowMax) { oz -= rowL + 2; ox = 0; rowL = 0; } q.x = ox; q.z = oz - q.l; ox += q.w + 1.5; rowL = Math.max(rowL, q.l); }
   }
   const hold = lp[hold3d.stop].hold, pk = RouteLogic.packHold(hold, objs.map(q => [q.w, q.h, q.l, q.max]));
-  hold3d.data = { grids: objs, boxes: pk.boxes };
+  // Chargement pas à pas à cet arrêt : une mission après l'autre, dans l'ordre de chargement (livrée en dernier d'abord).
+  const loads = [...new Map(lp[hold3d.stop].order.map(c => [c.mission, c])).values()].filter(c => !c.unknown);
+  if (hold3d.step == null || hold3d.step > loads.length) hold3d.step = loads.length;
+  const cur = hold3d.step < loads.length ? loads[hold3d.step] : null;
+  const hidden = new Set(loads.slice(hold3d.step + (cur ? 1 : 0)).map(c => c.mission));
+  hold3d.data = { grids: objs, boxes: pk.boxes, hidden, focus: cur ? cur.mission : null };
+  const where = m => { const gs = [...new Set(pk.boxes.filter(b => b.mission === m).map(b => b.grid))]; return gs.map(i => objs[i].name).join(", ") || "?"; };
   // Légende par mission : ses caisses ne se mélangent jamais à celles d'une autre mission.
   const missions = [...new Map(hold.map(c => [c.mission, c])).values()].map(c => {
     const mine = pk.boxes.filter(b => b.mission === c.mission), by = {};
@@ -3754,6 +3763,10 @@ function renderHold3D() {
   });
   box.innerHTML = `<div class="rt3d-h"><b>Soute en 3D</b> <select id="rtHoldStop" aria-label="Arrêt affiché">${withCargo.map(({ s, i }) => `<option value="${i}"${i === hold3d.stop ? " selected" : ""}>Après l'arrêt ${i + 1} : ${esc(s.place)}</option>`).join("")}</select>
       <span class="rt3d-views">${[["3D", -0.7, 0.55], ["Dessus", 0, 1.5], ["Face", 0, 0.08], ["Côté", -1.5708, 0.08]].map(([n, y, p]) => `<button type="button" class="linkbtn" data-view="${y},${p}">${n}</button>`).join(" ")}</span></div>
+    ${loads.length ? `<div class="rt3d-step"><button type="button" data-step="-1"${hold3d.step <= 0 ? " disabled" : ""}>◀</button>
+      <button type="button" data-step="1"${hold3d.step >= loads.length ? " disabled" : ""}>▶</button>
+      <span>${cur ? `<b>Étape ${hold3d.step + 1}/${loads.length}</b> : charge <b style="color:hsl(${rtMHue(cur.mission)} 62% 42%)">M${cur.mission}</b> ${esc(cur.item || "marchandise")} → ${esc(cur.to)} · ${(() => { const by = {}; for (const b of pk.boxes) if (b.mission === cur.mission) by[b.size] = (by[b.size] || 0) + 1; return Object.keys(by).map(Number).sort((p, q) => q - p).map(k => `${by[k]}×${k} SCU`).join(" + "); })()} dans <b>${esc(where(cur.mission))}</b>, en commençant par le fond de la zone.`
+        : `<b>Tout est chargé</b> (${loads.length} mission${loads.length > 1 ? "s" : ""} à cet arrêt). Clique sur ◀ pour revoir le chargement mission par mission.`}</span></div>` : ""}
     <canvas id="rtHoldCv" class="rt3d-cv" aria-label="Vue 3D de la soute : une couleur par lieu de livraison"></canvas>
     <div class="rt3d-leg">${missions.map(x => `<span><i style="background:hsl(${rtMHue(x.m)} 62% 50%)"></i><b>M${x.m}</b> ${esc(x.item || "marchandise")} → ${esc(x.to)} · ${x.scu ? fmt(x.scu) + " SCU" : ""}${x.crates ? ` <span class="muted">(caisses ${x.crates})</span>` : ""}${x.unk ? (x.scu ? " + " : "") + "SCU ?" : ""}</span>`).join("")}</div>
     <p class="muted" style="font-size:12px">${esc(rt.ship || "Vaisseau")} : ${gr.grids.length} grille${gr.grids.length > 1 ? "s" : ""}${!gr.exact ? " (forme approchée : vaisseau ajouté à la main)" : gr.pos ? ", placées comme dans le vaisseau (avant en haut de la vue de dessus)" : " (emplacement réel inconnu : grilles posées côte à côte)"}. Chaque bloc est une caisse entière (1 à 32 SCU, taille max du contrat, ou « auto ») ; chaque mission a sa couleur et sa zone : ses caisses restent ensemble, sans jamais se mélanger à celles d'une autre mission, et ne vont que dans une soute qui accepte leur taille. Chaque soute se remplit de l'avant vers l'arrière (bord bleu). Glisse pour tourner, molette pour zoomer.
@@ -3761,7 +3774,8 @@ function renderHold3D() {
 </p>`;
   drawHold3D();
 }
-$("#rtOut").addEventListener("change", e => { if (e.target.id === "rtHoldStop") { hold3d.stop = +e.target.value; renderHold3D(); } });
+$("#rtOut").addEventListener("change", e => { if (e.target.id === "rtHoldStop") { hold3d.stop = +e.target.value; hold3d.step = null; renderHold3D(); } });
+$("#rtOut").addEventListener("click", e => { const b = e.target.closest("[data-step]"); if (!b) return; hold3d.step = Math.max(0, hold3d.step + Number(b.dataset.step)); renderHold3D(); });
 $("#rtOut").addEventListener("click", e => { const b = e.target.closest("[data-view]"); if (!b) return; [hold3d.yaw, hold3d.pitch] = b.dataset.view.split(",").map(Number); hold3d.zoom = 1; drawHold3D(); });
 (() => {
   let drag = null; const pts = new Map();
@@ -3826,7 +3840,7 @@ $("#rtGo").addEventListener("click", () => {
         <ul>${s.actions.map(act).join("")}</ul>${rtLoadTxt(lp[si])}<span class="muted" style="font-size:12px">Soute après l'arrêt : ${fmt(s.load)}${capTxt} SCU${rt.ship ? " · " + esc(rt.ship) : ""}</span>${lp[si].hold.length ? rtHoldBar(lp[si].hold, num(rt.cap)) : ""}</li>`).join("")}</ol>
       <div id="rtHold3d" class="rt3d"></div>
       <p class="muted" style="font-size:12px">Schéma de la soute : du fond (à gauche) vers la porte (à droite), une couleur par lieu de livraison. Ce qui est livré en dernier va au fond, ce qui est livré au prochain arrêt reste près de la porte. La forme exacte de la grille dépend du vaisseau : garde cet ordre de profondeur.</p>` : "");
-  hold3d.plan = { stops: r.stops, lp }; hold3d.stop = -1; renderHold3D();
+  hold3d.plan = { stops: r.stops, lp }; hold3d.stop = -1; hold3d.step = 0; renderHold3D();
 });
 
 // Lecture d'une capture de contrat : texte clair de la moitié droite de l'écran (détail du contrat), puis objectifs.
