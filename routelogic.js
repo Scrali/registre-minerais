@@ -127,8 +127,12 @@
       .replace(/\s+/g, " ")
       .replace(/ENTREPRENE\S*\s+IN\S*\s+D\S*\s+COVALE\S*/gi, " | ").replace(/TRANSPORT\s*-\s*INTRASTELLAIRE/gi, " | ");
     const out = [];
-    for (const m of t.matchAll(/([A-Z0-9][^|>]*?)\s*->\s*([^|]+?)\s+-\s+(?:\[?BP\]?\s*)?(?:[A-ZÀ-Ü][A-ZÀ-Üa-zé]{2,14}\s*[-–]\s*)?TRANSPORT\s+(TR[EÈÉ]S\s+PETIT|PETIT|MOYEN|GRAND|TR[EÈÉ]S\s+GRAND)/gi)) {
-      const list = x => x.split(",").map(v => v.replace(/^[^A-Z0-9]+/i, "").trim()).filter(v => v.length >= 3).map(v => resolvePlace(v, places));
+    for (const m of t.matchAll(/([A-Z0-9][^|>]*?)\s*->\s*([^|]+?)\s+-\s+(?:[\[(]?BP[\])]?\s*)?(?:[A-ZÀ-Ü][A-ZÀ-Üa-zé]{2,14}\s*[-–]\s*)?TRANSPORT\s+(TR[EÈÉ]S\s+PETIT|PETIT|MOYEN|GRAND|TR[EÈÉ]S\s+GRAND)/gi)) {
+      // Débris de lecture devant un nom (« fl { t ! i He ARC-L2 STATION … ») : on retire des mots en tête jusqu'à
+      // tomber sur un lieu connu ; sinon le texte nettoyé est gardé tel quel.
+      const known = n => places.some(([p]) => p === n);
+      const one = v => { const w = v.split(" "); for (let i = 0; i < w.length - 1 && i < 8; i++) { const r = resolvePlace(w.slice(i).join(" "), places); if (known(r)) return r; } return resolvePlace(v, places); };
+      const list = x => x.split(",").map(v => v.replace(/^[^A-Z0-9]+/i, "").trim()).filter(v => v.length >= 3).map(one);
       const size = m[3].toLowerCase().replace(/\s+/g, " ").replace(/^tr[eèé]s/, "très");
       // Départ : ce qui suit le dernier bout de texte d'une autre ligne (titre de catégorie, fin du contrat précédent).
       const fromTxt = m[1].split(/\bINTRASTELLAIRE\b|\bCOVALE\S*|\bDIRECT\b|\bEXP\b|\bFXP\b|\|/i).pop();

@@ -98,3 +98,11 @@ test("Liste des contrats : rang JUNIOR, colonne des gains mêlée au texte, plus
     ["ARC-L2 Lively Pathway Station", "Baijini Point", "petit"], ["ARC-L1 Wide Forest Station", "Baijini Point", "petit"],
     ["ARC-L2 Lively Pathway Station", "Seraphim Station", "moyen"], ["ARC-L2 Lively Pathway Station", "Everus Harbor", "moyen"]]);
 });
+
+test("Liste des contrats : « (BP) » lu entre parenthèses, débris de lecture devant le départ", () => {
+  const { parseContractList } = globalThis.RouteLogic;
+  const L = [["ARC-L2 Lively Pathway Station", "Stanton · Lagrange"], ["Seraphim Station", "Stanton · Crusader"], ["Everus Harbor", "Stanton · Hurston"]];
+  const txt = `fl\n{\nt\n!\ni\nHe\n\nARC-L2 STATION LIVELY PATHWAY ->\nSTATION SERAPHIM, EVERUS HARBOR\n- (BP) JUNIOR - TRANSPORT MOYEN GES\n50 / 500 / 1000 / 2000 / 4000 / 8000 ave`;
+  assert.deepEqual(parseContractList(txt, L).map(m => [m.from, m.to, m.size]), [
+    ["ARC-L2 Lively Pathway Station", "Seraphim Station", "moyen"], ["ARC-L2 Lively Pathway Station", "Everus Harbor", "moyen"]]);
+});
